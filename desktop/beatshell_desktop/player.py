@@ -19,8 +19,11 @@ from BeatShell.config import Config
 from BeatShell.library import Library, MatchCache, PlaylistStore, load_session, save_session
 from BeatShell.models import Track
 from BeatShell.playqueue import PlayQueue
+from BeatShell.transitions import song_id
 
 from . import workers
+from .mixes import MixAll
+from .spotify_sync import SpotifySync
 
 
 @dataclass
@@ -33,6 +36,17 @@ class PlayContext:
     thumb: str | None = None
     tracks: list = field(default_factory=list)  # para el mosaico si no hay portada
     sel: tuple | None = None         # para volver a esa lista desde el inicio
+
+
+MIX_AHEAD = 40.0  # con cuánto tiempo se prepara una transición: buscar la siguiente, leerla y mezclarla
+
+
+def _tagged(tracks: list[Track], mix: str | None) -> list[Track]:
+    """Copias que recuerdan de qué playlist vienen: de ahí salen sus transiciones."""
+    out = [t.copy() for t in tracks]
+    for t in out:
+        t.mix = mix
+    return out
 
 
 class Player(QObject):
@@ -73,7 +87,7 @@ class Player(QObject):
         self.extractor = None
         self.low_power = self.low_window = self.window_hidden = self.gaming = False
         self.booted = False
-        self._pending: tuple[Track | None, float] | None = None
+        self._pending: tuple[Track | None, float, float] | None = None
 
         self.loading: Track | None = None
         self._load_token = 0
@@ -83,6 +97,9 @@ class Player(QObject):
         self._hq_tries = 0
         self._next_info: tuple[int, str, int] | None = None
         self._next_src = None
+        self._mix: tuple | None = None   # la transición a medida que toca: (carga, siguiente, transición)
+        self._mix_src = None             # la fuente de la siguiente, ya entregada al motor
+        self._mix_tries = 0
         self._xfade_for = -1
         self._radio_for: str | None = None
         self._groups: dict[str, list[str]] = {}
@@ -92,6 +109,8 @@ class Player(QObject):
         self._last_state: tuple = ()
         self._scanning = False
 
+        self.mixing = MixAll(self)
+        self.sync = SpotifySync(self)
         self._timer = QTimer(self)
         self._timer.setInterval(50)
         self._timer.timeout.connect(self._tick)
@@ -102,6 +121,7 @@ class Player(QObject):
         workers.run(self._load_heavy, done=self._heavy_ready, fail=self._heavy_failed)
         self._ensure_download_folder()
         self.rescan()
+        self.sync.start()
 
     def _load_heavy(self):  # noqa: ANN202 - en un hilo
         from .extractor import Extractor, install, lazy_import
@@ -139,9 +159,8 @@ class Player(QObject):
         if self.gaming and self.downloader is not None:
             self.downloader.hold(True)
         if self._pending is not None:
-            track, xfade = self._pending
-            self._pending = None
-            self._start(track, xfade)
+            args, self._pending = self._pending, None
+            self._start(*args)
         self.state_changed.emit()
 
     def _heavy_failed(self, exc: Exception) -> None:
@@ -166,6 +185,8 @@ class Player(QObject):
 
     def shutdown(self) -> None:
         self._timer.stop()
+        self.sync.stop()
+        self.mixing.stop()
         self.save_session()
         self.cfg.volume = self._muted_volume if self._muted_volume is not None else self.volume
         try:
@@ -245,7 +266,9 @@ class Player(QObject):
             elif self.loading is None:
                 cur = self.queue.current
                 self.position.emit(0.0, cur.duration if cur else None)
-            if self.cfg.dj_mode:
+            if self._mix_tick(eng):
+                pass  # este final es de una transición a medida
+            elif self.cfg.dj_mode:
                 self._dj_tick(eng)
             else:
                 self._gapless_tick(eng)
@@ -270,11 +293,11 @@ class Player(QObject):
             pass
 
     # ================================================================ reproducir
-    def _start(self, track: Track | None, xfade: float = 0.0) -> None:
+    def _start(self, track: Track | None, xfade: float = 0.0, at: float = 0.0) -> None:
         self._load_token += 1
         token = self._load_token
         if not self.booted:
-            self._pending = (track, xfade)
+            self._pending = (track, xfade, at)
             self.loading = track
             self.now_changed.emit(track)
             self.state_changed.emit()
@@ -297,17 +320,18 @@ class Player(QObject):
         self.queue_changed.emit()
         had_thumb = track.thumb
         workers.run(self.resolver.resolve, track,
-                    done=lambda src: self._loaded(track, token, src, had_thumb != track.thumb, xfade),
+                    done=lambda src: self._loaded(track, token, src, had_thumb != track.thumb, xfade, at),
                     fail=lambda exc: self._load_failed(track, token, str(exc)))
 
-    def _loaded(self, track: Track, token: int, src, thumb_changed: bool, xfade: float) -> None:  # noqa: ANN001
+    def _loaded(self, track: Track, token: int, src, thumb_changed: bool, xfade: float,  # noqa: ANN001
+                at: float = 0.0) -> None:
         if token != self._load_token or self.engine is None:
             return
         self.loading = None
         if xfade > 0 and self.engine.active:
-            self.engine.crossfade_to(src, xfade)
+            self.engine.crossfade_to(src, xfade, at)
         else:
-            self.engine.play(src)
+            self.engine.play(src, at)
         self._hq, self._hq_tries = None, 0
         if src.fast:
             self._await_hq(track, token)
@@ -392,8 +416,9 @@ class Player(QObject):
         self.engine.set_next(src)
 
     def _on_advanced(self) -> None:
-        src = self._next_src
+        src = self._next_src or self._mix_src  # solo hay una de las dos preparada
         self._next_info = self._next_src = None
+        self._drop_mix()
         nxt = self.queue.advance(auto=True)
         self._load_token += 1
         self.loading = None
@@ -403,6 +428,65 @@ class Player(QObject):
         if nxt is not None and src is not None and src.fast:
             self._await_hq(nxt, self._load_token)
         self.resolver.prefetch(self.queue.peek_next())
+
+    # ---------------------------------------------------------- transiciones a medida
+    def _drop_mix(self) -> None:
+        if self._mix is not None and self.engine is not None:
+            self.engine.clear_mix()
+        self._mix = self._mix_src = None
+        self._mix_tries = 0
+
+    def _mix_tick(self, eng) -> bool:  # noqa: ANN001
+        """True si del final de esta canción se encarga una transición guardada en su playlist."""
+        cur, nxt = self.queue.current, self.queue.peek_next()
+        dur = eng.duration
+        t = None
+        if self.cfg.custom_fades and nxt is not cur and eng.active and dur and self.loading is None:
+            t = self.playlists.transition(cur, nxt)
+        want = (self._load_token, nxt.uid, t) if t is not None else None
+        if self._mix != want:
+            if self._mix is not None and eng.mix_state == "done":
+                return True  # acaba de entrar la siguiente: falta que avise el motor
+            self._drop_mix()
+        if t is None:
+            return False
+        state = eng.mix_state
+        at, seconds = t.window(dur)
+        left = at - eng.position
+        if state == "done":
+            return True
+        if left < -3:
+            return False  # se ha saltado más allá de la mezcla: acaba como cualquier otra
+        if self._mix is not None and self._mix_src is not None and state in (None, "failed"):
+            # Saltar, o tocar el nivelado, tira la que estaba preparada.
+            if left > 2 and self._mix_tries < 5:
+                self._send_mix(self._mix_src)
+                return True
+        if self._mix is None and left <= MIX_AHEAD:
+            self._mix = want
+            if self._next_info is not None:
+                eng.clear_next()
+                self._next_info = self._next_src = None
+            workers.run(self.resolver.best_source, nxt, done=lambda src: self._mix_ready(want, src))
+        if left <= 0.05 and state not in ("ready", "pending") and not eng.paused and not eng.crossfading:
+            # No ha dado tiempo a prepararla: un fundido corto, por el mismo sitio.
+            self._start(self.queue.advance(auto=True), xfade=min(2.0, seconds), at=t.start)
+        return True
+
+    def _mix_ready(self, want: tuple, src) -> None:  # noqa: ANN001
+        if self.engine is not None and self._mix == want and want[0] == self._load_token:
+            self._mix_src = src
+            self._send_mix(src)
+
+    def _send_mix(self, src) -> None:  # noqa: ANN001
+        eng, t = self.engine, self._mix[2]
+        if not eng.duration:
+            return
+        out, seconds = t.window(eng.duration)
+        self._mix_tries += 1
+        if out - eng.position > 0.3:
+            eng.set_mix(src, {"out": out, "seconds": seconds, "rate": t.rate, "start": t.start,
+                              "style": t.style, "swap": t.swap, "beat": t.beat})
 
     # ---------------------------------------------------------- modo DJ
     def _dj_tick(self, eng) -> None:  # noqa: ANN001
@@ -447,11 +531,19 @@ class Player(QObject):
     def idle(self) -> bool:
         return (self.engine is None or not self.engine.active) and self.loading is None
 
-    def play_list(self, tracks: list[Track], start: int = 0,
-                  context: "PlayContext | None" = None) -> None:
+    def play_list(self, tracks: list[Track], start: int = 0, context: "PlayContext | None" = None,
+                  mix: str | None = None, at: float = 0.0, then: Track | None = None) -> None:
+        """`mix`: la playlist guardada de la que salen. `at`: por qué segundo empieza la primera.
+        `then`: la que tiene que ir detrás, aunque el aleatorio diga otra."""
         if tracks:
             self._contexts = {t.key: context for t in tracks} if context else {}
-            self._start(self.queue.replace(tracks, start))
+            first = self.queue.replace(_tagged(tracks, mix), start)
+            if then is not None:
+                q, want = self.queue, song_id(then)
+                i = next((i for i, t in enumerate(q.tracks) if i > q.index and song_id(t) == want), None)
+                if i is not None:
+                    q.move(i, q.index + 1 - i)
+            self._start(first, at=at)
 
     def context_for(self, track: Track | None) -> "PlayContext | None":
         return self._contexts.get(track.key) if track is not None else None
@@ -459,15 +551,17 @@ class Player(QObject):
     def play_now(self, track: Track, context: "PlayContext | None" = None) -> None:
         if context is not None:
             self._contexts[track.key] = context
-        idx = self.queue.insert_next([track])
+        idx = self.queue.insert_next(_tagged([track], None))
         self._start(self.queue.jump(idx))
 
     def jump(self, index: int) -> None:
         self._start(self.queue.jump(index))
 
-    def enqueue(self, tracks: list[Track], next_: bool = False, quiet: bool = False) -> None:
+    def enqueue(self, tracks: list[Track], next_: bool = False, quiet: bool = False,
+                mix: str | None = None) -> None:
         if not tracks:
             return
+        tracks = _tagged(tracks, mix)
         idle = self.idle()
         if next_:
             self.queue.insert_next(tracks)

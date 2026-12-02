@@ -133,6 +133,18 @@ class Resolver:
             time.sleep(wait + 0.2)
         return self._finish(track, src)
 
+    def best_source(self, track: Track) -> Source:
+        """Bloqueante: lo mejor que haya, sin prisa (su espera, si la tiene, va en `available_at`)."""
+        path = self.local_path(track)
+        if path:
+            return Source(input=path, duration=track.duration)
+        url = self.ensure_url(track)
+        try:
+            src, meta = youtube.stream_info(url)
+        except youtube.YouTubeError:
+            return self.resolve(track, warm_hq=False)
+        return self._finish(track, src, meta.get("is_live"))
+
     def prefetch(self, track: Track | None, hq: bool = True) -> None:
         """Prepara una canción para que empiece al instante.
 

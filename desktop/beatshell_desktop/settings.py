@@ -27,6 +27,7 @@ class DesktopSettings:
     low_power: bool = False             # bajo consumo con la ventana abierta
     home_tint: bool = False             # «Sonando»: toda la app con los colores de la portada
     spotify_profiles: dict[str, str] = field(default_factory=dict)  # ya abiertos: id → nombre visible
+    shortcuts: dict = field(default_factory=dict)  # los atajos cambiados: acción → [combinaciones]
     geometry: str = ""                  # tamaño y posición de la ventana (base64)
 
     @classmethod
@@ -44,8 +45,9 @@ class DesktopSettings:
             s.mode = "auto"
         if s.close_action not in ("background", "gaming", "quit"):
             s.close_action = "background"
-        if not isinstance(s.spotify_profiles, dict):
-            s.spotify_profiles = {}
+        for key in ("spotify_profiles", "shortcuts"):
+            if not isinstance(getattr(s, key), dict):
+                setattr(s, key, {})
         return s
 
     def remember_profile(self, uid: str, name: str) -> None:

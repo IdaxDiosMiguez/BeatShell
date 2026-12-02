@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from . import mixer
 from .ffmpeg import POPEN_FLAGS, ffmpeg_exe
 from .live_eq import LiveEQ
 
@@ -69,6 +70,23 @@ class AudioError(RuntimeError):
     pass
 
 
+def input_args(src: Source, start: float = 0.0) -> list[str]:
+    """Cómo se le pide a ffmpeg que abra `src`."""
+    args: list[str] = []
+    if src.is_remote:
+        args += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1",
+                 "-reconnect_delay_max", "5"]
+        headers = dict(src.headers)
+        ua = headers.pop("User-Agent", None)
+        if ua:
+            args += ["-user_agent", ua]
+        if headers:
+            args += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in headers.items())]
+    if start > 0:
+        args += ["-ss", f"{start:.6f}"]
+    return [*args, "-i", src.input]
+
+
 def _output_samplerate() -> int:
     try:
         rate = int(sd.query_devices(kind="output")["default_samplerate"])
@@ -99,6 +117,9 @@ class _Voice:
         self.g1 = 1.0
         self.fade_len = 1
         self.fade_pos = 0
+        self.linear = False  # el mismo sonido a los dos lados: sumar potencias lo subiría de golpe
+        # Transición a medida: en qué segundo de la que suena entra esta, con la mezcla ya hecha al principio.
+        self.enter_at = 0.0
 
     def reset(self, start: float) -> int:
         self.token += 1
@@ -111,8 +132,8 @@ class _Voice:
         self.error = None
         return self.token
 
-    def set_fade(self, g0: float, g1: float, frames: int) -> None:
-        self.g0, self.g1 = g0, g1
+    def set_fade(self, g0: float, g1: float, frames: int, linear: bool = False) -> None:
+        self.g0, self.g1, self.linear = g0, g1, linear
         self.fade_len = max(1, frames)
         self.fade_pos = 0
 
@@ -126,7 +147,9 @@ class _Voice:
         idx = np.arange(self.fade_pos, self.fade_pos + n, dtype=np.float32)
         t = np.minimum(idx / self.fade_len, 1.0)
         # curva de igual potencia: el volumen percibido se mantiene durante el fundido
-        if self.g1 > self.g0:
+        if self.linear:
+            g = self.g0 + (self.g1 - self.g0) * t
+        elif self.g1 > self.g0:
             g = self.g0 + (self.g1 - self.g0) * np.sin(t * np.pi / 2)
         else:
             g = self.g1 + (self.g0 - self.g1) * np.cos(t * np.pi / 2)
@@ -169,6 +192,8 @@ class AudioEngine:
         self._out: _Voice | None = None  # la que se despide durante un fundido
         self._pending: _Voice | None = None  # versión de alta calidad esperando su turno
         self._next: _Voice | None = None  # siguiente canción, pre-decodificada (sin hueco)
+        self._blend: _Voice | None = None  # la siguiente, con una transición a medida al principio
+        self.mix_state: str | None = None  # pending | ready | failed | done
         self._advanced = False
         self.upgrade_state: str | None = None  # pending | done | failed
         self._paused = False
@@ -320,6 +345,8 @@ class AudioEngine:
             return
         self._filters = chain
         self._cancel_upgrade("failed")
+        with self._cond:
+            self._cancel_mix("failed")  # la app la vuelve a pedir
         if self._main is not None and not self._main.exhausted:
             # Se reinicia el decodificador en el punto actual: el cambio se oye ya,
             # no cuando se vacíe el búfer.
@@ -334,6 +361,7 @@ class AudioEngine:
             self._cancel_upgrade(None)
             self._drop(self._next)
             self._next = None
+            self._cancel_mix(None)
             self._drop(self._main)
             self._main = _Voice(source)
             self._paused = False
@@ -341,10 +369,10 @@ class AudioEngine:
             self._last_error = None
         self._restart(self._main, max(0.0, start), fade=CLICK_FADE)
 
-    def crossfade_to(self, source: Source, seconds: float) -> None:
+    def crossfade_to(self, source: Source, seconds: float, start: float = 0.0) -> None:
         """Empieza `source` mientras la actual se desvanece (modo DJ)."""
         if self._main is None or self._paused or seconds <= 0:
-            self.play(source)
+            self.play(source, start)
             return
         self._ensure_stream()
         frames = int(seconds * self.samplerate)
@@ -353,12 +381,13 @@ class AudioEngine:
             self._cancel_upgrade(None)
             self._drop(self._next)
             self._next = None
+            self._cancel_mix(None)
             old = self._main
             old.set_fade(old.g1 if old.fade_done else 1.0, 0.0, frames)
             self._out = old
             self._main = _Voice(source)
             self._finished = False
-        self._restart(self._main, 0.0, fade=seconds)
+        self._restart(self._main, max(0.0, start), fade=seconds)
 
     def upgrade(self, source: Source, lead: float = 2.0) -> bool:
         """Prepara `source` (misma canción, mejor calidad) para sustituir a la actual
@@ -390,6 +419,39 @@ class AudioEngine:
         with self._cond:
             self._drop(self._next)
             self._next = None
+
+    def set_mix(self, source: Source, plan: dict) -> None:
+        """Prepara una transición a medida hacia `source` y la empalma sola en su momento.
+
+        `plan`: `out` (segundo de la que suena en el que empieza), `seconds`, `rate` (velocidad de la que sale),
+        `start` (por dónde entra la nueva), `style`, `swap` y `beat`.
+        """
+        with self._cond:
+            self._cancel_mix(None)
+            main = self._main
+            if main is None:
+                return
+            v = _Voice(source)
+            v.enter_at = float(plan["out"])
+            self._blend = v
+            self.mix_state = "pending"
+            token = v.reset(max(0.0, float(plan["start"])))
+        threading.Thread(
+            target=self._decode, args=(v, token, source, v.base, self._filters, main.source, dict(plan)),
+            daemon=True, name="mixer",
+        ).start()
+
+    def clear_mix(self) -> None:
+        with self._cond:
+            self._cancel_mix(None)
+
+    def _cancel_mix(self, state: str | None) -> None:
+        if self._blend is not None:
+            self._drop(self._blend)
+            self._blend = None
+            self.mix_state = state
+        elif state is None:
+            self.mix_state = None
 
     def poll_advanced(self) -> bool:
         """True una vez cuando se empalmó la siguiente canción."""
@@ -437,6 +499,7 @@ class AudioEngine:
             self._drop(self._out)
             self._drop(self._main)
             self._cancel_upgrade(None)
+            self._cancel_mix(None)
             self._drop(self._next)
             self._out = self._main = self._next = None
             self._cond.notify_all()
@@ -515,23 +578,7 @@ class AudioEngine:
         ).start()
 
     def _build_cmd(self, src: Source, start: float, filters: str) -> list[str]:
-        cmd = [ffmpeg_exe(), "-nostdin", "-hide_banner", "-loglevel", "error"]
-        if src.is_remote:
-            cmd += [
-                "-reconnect", "1",
-                "-reconnect_streamed", "1",
-                "-reconnect_on_network_error", "1",
-                "-reconnect_delay_max", "5",
-            ]
-            headers = dict(src.headers)
-            ua = headers.pop("User-Agent", None)
-            if ua:
-                cmd += ["-user_agent", ua]
-            if headers:
-                cmd += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in headers.items())]
-        if start > 0:
-            cmd += ["-ss", f"{start:.3f}"]
-        cmd += ["-i", src.input, "-vn", "-sn", "-dn"]
+        cmd = [ffmpeg_exe(), "-nostdin", "-hide_banner", "-loglevel", "error", *input_args(src, start), "-vn", "-sn", "-dn"]
         if filters:
             cmd += ["-af", filters]
         cmd += [
@@ -541,7 +588,23 @@ class AudioEngine:
         ]
         return cmd
 
-    def _decode(self, v: _Voice, token: int, src: Source, start: float, filters: str) -> None:
+    def _grab(self, src: Source, start: float, frames: int, speed: float, filters: str) -> np.ndarray:
+        """Un trozo exacto de una canción, a otra velocidad si hace falta."""
+        lead = min(start, 8.0) if filters else 0.0  # el nivelado necesita haber oído lo de antes
+        chain = [filters, f"atrim=start={lead:.6f}", "asetpts=PTS-STARTPTS"] if lead else [filters]
+        cmd = self._build_cmd(src, start - lead, ",".join(f for f in (*chain, mixer.stretch(speed)) if f))
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **POPEN_FLAGS)
+        try:
+            data = proc.stdout.read(frames * BYTES_PER_FRAME)
+        finally:
+            proc.kill()
+            proc.wait()
+            proc.stdout.close()
+        return np.frombuffer(data[: len(data) // BYTES_PER_FRAME * BYTES_PER_FRAME], dtype=np.float32).reshape(-1, CHANNELS)
+
+    def _decode(self, v: _Voice, token: int, src: Source, start: float, filters: str,
+                before: Source | None = None, plan: dict | None = None) -> None:
+        """Con `before` y `plan`, lo primero que sale es la mezcla de las dos canciones."""
         def current() -> bool:
             return v.alive and v.token == token
 
@@ -575,7 +638,10 @@ class AudioEngine:
         prebuffer = int(PREBUFFER_SECONDS * self.samplerate)
         total = 0
         leftover = b""
+        head = max(1, int(plan["seconds"] * self.samplerate)) if plan else 0  # muestras que van mezcladas
+        held: list[np.ndarray] = []
         try:
+            tail = self._grab(before, plan["out"], head, plan["rate"], filters) if plan else None
             while current():
                 data = proc.stdout.read(READ_FRAMES * BYTES_PER_FRAME)
                 if not data:
@@ -588,6 +654,14 @@ class AudioEngine:
                     continue
                 arr = np.frombuffer(data, dtype=np.float32).reshape(-1, CHANNELS)
                 total += len(arr)
+                if head:
+                    held.append(arr)
+                    if total < head:
+                        continue
+                    whole = np.concatenate(held)
+                    arr = np.concatenate((mixer.render(tail, whole[:head], self.samplerate, plan["style"], plan["swap"],
+                                                       plan["beat"] / plan["rate"]), whole[head:]))
+                    head, held = 0, []
                 with self._cond:
                     if v.buffered >= self._buffer_limit(high=True) * self.samplerate:
                         # En modo económico no se rellena gota a gota: se espera a que baje bastante.
@@ -599,6 +673,13 @@ class AudioEngine:
                     v.buffered += len(arr)
                     if v.buffered >= prebuffer:
                         v.ready = True
+                        if v is self._blend:
+                            self.mix_state = "ready"
+        except Exception as exc:  # noqa: BLE001 - sin mezcla, la app hace un fundido normal
+            if not plan:
+                raise
+            err_lines.append(f"No se pudo mezclar: {exc}")
+            total = 0
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -606,11 +687,14 @@ class AudioEngine:
                 proc.wait(timeout=2)
             except Exception:
                 pass
+            proc.stdout.close()
             with self._cond:
                 if current():
                     v.decoder_done = True
                     v.ready = True
-                    if total == 0:
+                    if v is self._blend and not v.chunks:
+                        self._cancel_mix("failed")
+                    elif total == 0:
                         msg = " ".join(err_lines) or "ffmpeg no devolvió audio"
                         msg = re.sub(r"\[[^\]]*@ 0x[0-9a-f]+\]\s*", "", msg)
                         msg = re.sub(r"https?://\S+|\S*&\S+=\S+", "", msg)
@@ -649,10 +733,15 @@ class AudioEngine:
         if main is not None and main_ready:
             if main.exhausted:
                 self._cancel_upgrade("failed")
-                nxt = self._next
+                nxt = self._blend or self._next  # la canción duraba menos de lo que decía: la mezcla, ya
                 if main.error is None and nxt is not None and nxt.ready and nxt.error is None:
                     # Empalme sin hueco: la siguiente ya está decodificada.
-                    self._main, self._next = nxt, None
+                    if nxt is self._blend:
+                        self._blend, self.mix_state = None, "done"
+                        nxt.set_fade(0.0, 1.0, int(CLICK_FADE * self.samplerate))
+                    else:
+                        self._next = None
+                    self._main = nxt
                     self._advanced = True
                     self._drop(main)
                     rest = len(mix) - produced
@@ -666,6 +755,14 @@ class AudioEngine:
             elif main.buffered <= 0 and not main.decoder_done:
                 main.ready = False  # nos quedamos sin datos (red lenta): pre-cargar
         return produced
+
+    def _join(self, old: _Voice, new: _Voice, seconds: float) -> None:
+        """Pasa de una voz a otra que ahora mismo suena igual."""
+        frames = int(seconds * self.samplerate)
+        old.set_fade(1.0, 0.0, frames, linear=True)
+        new.set_fade(0.0, 1.0, frames, linear=True)
+        self._drop(self._out)
+        self._out, self._main = old, new
 
     def _callback(self, outdata, frames, time_info, status) -> None:  # noqa: ANN001
         if status.output_underflow:
@@ -690,13 +787,22 @@ class AudioEngine:
                 elif gap < frames:
                     done = self._render(mix[:gap], tmp[:gap])
                     if self._main is main:
-                        main.set_fade(1.0, 0.0, int(0.03 * self.samplerate))
-                        self._drop(self._out)
-                        self._out = main
-                        self._main = pend
+                        self._join(main, pend, 0.03)
                         self._pending = None
                         self.upgrade_state = "done"
                     done = gap
+            mixed, main = self._blend, self._main
+            if mixed is not None and main is not None and main.ready:
+                gap = int(round(mixed.enter_at * self.samplerate - (main.base * self.samplerate + main.played)))
+                if gap < -frames:
+                    self._cancel_mix("failed")  # no llegó a tiempo, o se ha saltado más allá
+                elif gap < frames - done and mixed.ready:
+                    gap = max(0, gap)
+                    done += self._render(mix[done:done + gap], tmp[done:done + gap])
+                    if self._main is main:
+                        self._join(main, mixed, 0.01)
+                        self._blend, self.mix_state = None, "done"
+                        self._advanced = True
             produced = done + self._render(mix[done:], tmp[done:])
             main = self._main
             if not self._eco or main is None or main.buffered < ECO_LOW * self.samplerate:

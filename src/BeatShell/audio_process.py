@@ -22,9 +22,11 @@ import numpy as np
 from .audio import VIZ_SIZE, AudioError, Source
 
 # Índices del estado compartido
-POS, DUR, WAIT, RATE, ACTIVE, PAUSED, BUFFERING, XFADE, FAST, SEQ, UPGRADE, UNDERRUNS = range(12)
+POS, DUR, WAIT, RATE, ACTIVE, PAUSED, BUFFERING, XFADE, FAST, SEQ, UPGRADE, UNDERRUNS, MIX = range(13)
 _UPGRADE = {0.0: None, 1.0: "pending", 2.0: "done", 3.0: "failed"}
 _UPGRADE_CODE = {v: k for k, v in _UPGRADE.items()}
+_MIX = {0.0: None, 1.0: "pending", 2.0: "ready", 3.0: "failed", 4.0: "done"}
+_MIX_CODE = {v: k for k, v in _MIX.items()}
 
 
 # ====================================================================== proceso hijo
@@ -66,6 +68,7 @@ def _serve(conn, events, state, viz, volume: int) -> None:  # noqa: ANN001
             state[FAST] = 1.0 if eng.is_fast else 0.0
             state[UPGRADE] = _UPGRADE_CODE.get(eng.upgrade_state, 0.0)
             state[UNDERRUNS] = eng.underruns
+            state[MIX] = _MIX_CODE.get(eng.mix_state, 0.0)
             state[SEQ] = done
             if not eng.economy:
                 viz_view[:] = eng.viz_samples()
@@ -110,7 +113,7 @@ class AudioEngine:
 
     def __init__(self, volume: int = 70) -> None:
         ctx = mp.get_context("spawn")
-        self._state = ctx.Array("d", 12, lock=False)
+        self._state = ctx.Array("d", 13, lock=False)
         self._viz_raw = ctx.Array("f", VIZ_SIZE, lock=False)
         self._viz = np.frombuffer(self._viz_raw, dtype=np.float32)
         self._events = ctx.Queue()
@@ -194,10 +197,10 @@ class AudioEngine:
                      FAST: 1 if source.fast else 0, DUR: source.duration or -1}
         self._opt_seq = self._seq
 
-    def crossfade_to(self, source: Source, seconds: float) -> None:
+    def crossfade_to(self, source: Source, seconds: float, start: float = 0.0) -> None:
         self._upgrade = None
-        self._send("crossfade_to", source, seconds, barrier=True)
-        self._opt = {ACTIVE: 1, PAUSED: 0, POS: 0, XFADE: 1, FAST: 1 if source.fast else 0,
+        self._send("crossfade_to", source, seconds, start, barrier=True)
+        self._opt = {ACTIVE: 1, PAUSED: 0, POS: start, XFADE: 1, FAST: 1 if source.fast else 0,
                      DUR: source.duration or -1}
         self._opt_seq = self._seq
 
@@ -211,6 +214,21 @@ class AudioEngine:
 
     def clear_next(self) -> None:
         self._send("clear_next")
+
+    def set_mix(self, source: Source, plan: dict) -> None:
+        """Transición a medida hacia `source`: la prepara y la empalma sola (avisa con `poll_advanced`)."""
+        self._send("set_mix", source, plan)
+        self._opt = {**self._opt, MIX: 1.0} if self._state[SEQ] < self._opt_seq else {MIX: 1.0}
+        self._opt_seq = self._seq
+
+    def clear_mix(self) -> None:
+        self._send("clear_mix")
+        self._opt = {**self._opt, MIX: 0.0} if self._state[SEQ] < self._opt_seq else {MIX: 0.0}
+        self._opt_seq = self._seq
+
+    @property
+    def mix_state(self) -> str | None:
+        return _MIX.get(self._get(MIX))
 
     def seek(self, seconds: float) -> None:
         dur = self.duration

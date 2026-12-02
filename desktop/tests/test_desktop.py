@@ -23,9 +23,13 @@ from PySide6.QtTest import QTest  # noqa: E402
 from BeatShell.config import DATA_DIR, Config  # noqa: E402
 from BeatShell.library import save_session  # noqa: E402
 from BeatShell.models import Track  # noqa: E402
-from BeatShell.sources.spotify import Profile  # noqa: E402
+from BeatShell.sources import Collection  # noqa: E402
+from BeatShell.sources.spotify import NotFound, Profile  # noqa: E402
+from BeatShell.sync import Change, Sync  # noqa: E402
+from BeatShell.transitions import Transition, song_id  # noqa: E402
+from BeatShell.waveform import RATE, Waveform  # noqa: E402
 from beatshell_desktop import app as A  # noqa: E402
-from beatshell_desktop import glass, logo, style, system, workers  # noqa: E402
+from beatshell_desktop import glass, logo, mixes, shortcuts, style, system, workers  # noqa: E402
 from beatshell_desktop.settings import PATH, DesktopSettings  # noqa: E402
 from beatshell_desktop.shell import App, Shell  # noqa: E402
 
@@ -36,6 +40,12 @@ def wait(sec: float) -> None:
     loop = QEventLoop()
     QTimer.singleShot(int(sec * 1000), loop.quit)
     loop.exec()
+
+
+def beats(bpm: float, seconds: float) -> np.ndarray:
+    """Un bombo en cada golpe."""
+    d = (np.arange(int(seconds * RATE)) / RATE) % (60 / bpm)
+    return np.sin(2 * np.pi * 55 * d) * np.exp(-d * 18) * 0.5
 
 
 def luminance(c: str) -> float:
@@ -108,11 +118,19 @@ class Optics(unittest.TestCase):
         self.assertEqual(glass.to_image(glass.to_array(img)).pixelColor(6, 4).name(), "#123456")
 
 
+class FakeMove:
+    """Un arrastre del ratón (QTest no lo hace bien sin pantalla)."""
+
+    def __init__(self, pos): self.pos = pos  # noqa: E704
+    def position(self): return self.pos.toPointF()  # noqa: E704
+
+
 class FakeEngine:
     """El motor de audio, de mentira: apunta lo que le piden."""
 
     samplerate, underruns, upgrade_state, error, is_fast, crossfading, buffering, ready = 48000, 0, None, None, False, False, False, True
     duration, waiting = 200.0, 0.0
+    mix_state = None
 
     def __init__(self, volume=70):
         self.volume, self.economy, self.active, self.paused, self.position, self.calls = volume, None, False, False, 0.0, []
@@ -211,6 +229,321 @@ class Window(unittest.TestCase):
         wait(0.05)
         head = self.win.p_coll.head
         self.assertLessEqual(self.win.c_filter.geometry().right(), head.width())
+        self.player.cfg.custom_fades = True
+        p = self.playlist("Una playlist con un nombre larguísimo", spotify="larga")
+        p.sync = Sync("ask", ["x"], p.name, time.time(), Change(3, 1))
+        self.win._select_collection(("pl", p.id))
+        wait(0.1)
+        self.assertTrue(self.win.c_mix.isVisible() and self.win.c_sync.isVisible() and self.win.banner.isVisible())
+        self.assertLessEqual(self.win.c_filter.geometry().right(), head.width())
+        self.assertLessEqual(self.win.banner.geometry().bottom(), head.height())
+        self.win.resize(1180, 780)
+        wait(0.1)
+        self.assertGreater(self.win.c_mix.width(), 100)  # si hay sitio, con su nombre
+        page = self.win.settings_page
+        self.win.resize(self.win.minimumSize())
+        self.win.show_page(A.SETTINGS)
+        wait(0.1)
+        self.assertLessEqual(page.widget().width(), page.viewport().width())
+
+    # ------------------------------------------------------------ transiciones a medida
+    def playlist(self, name, n=4, spotify=None):
+        store = self.player.playlists
+        for old in [p for p in store.items if p.name == name]:
+            store.delete(old.id)
+        tracks = [Track(title=f"{name} {i}", artist="X", duration=200, path=str(DATA_DIR / f"{i}.mp3"),
+                        spotify_uri=f"spotify:track:{spotify}{i}" if spotify else None) for i in range(n)]
+        return store.create(name, tracks, source_url=f"https://open.spotify.com/playlist/{spotify}" if spotify else None)
+
+    def until(self, what, seconds=4.0):
+        for _ in range(int(seconds / 0.02)):
+            if what():
+                return
+            wait(0.02)
+        self.fail("no llega")
+
+    def play(self, p, **kw):
+        pl, eng = self.player, self.player.engine
+        was = list(pl.queue.tracks), pl.queue.index
+        self.addCleanup(lambda: (pl.queue.replace(was[0], was[1]), setattr(eng, "mix_state", None), wait(0.1)))
+        pl.play_list(p.tracks, 0, mix=p.id, **kw)
+        self.until(lambda: pl.loading is None)
+        pl._timer.stop()  # a partir de aquí, el reloj lo lleva la prueba
+        self.addCleanup(pl._timer.start)
+        self.addCleanup(eng.stop)
+        eng.calls.clear()
+        return pl, eng
+
+    def mix(self, p, i=0, **kw):
+        kw = {"out": 150.0, "seconds": 8.0, "start": 3.0, "style": "bass", **kw}
+        t = Transition(song_id(p.tracks[i]), song_id(p.tracks[i + 1]), **kw)
+        self.player.playlists.set_transitions(p.id, [t])
+        return t
+
+    def named(self, eng, name):
+        return [a for n, a in eng.calls if n == name]
+
+    def test_a_saved_transition_replaces_the_end_of_the_song(self):
+        self.player.cfg.custom_fades = True
+        p = self.playlist("Mezclada")
+        self.mix(p)
+        pl, eng = self.play(p)
+        eng.position = 100
+        pl._tick()
+        self.assertEqual(self.named(eng, "set_mix"), [])  # todavía falta
+        eng.position = 120
+        pl._tick()
+        self.until(lambda: self.named(eng, "set_mix"))
+        src, plan = self.named(eng, "set_mix")[0]
+        self.assertEqual(src.input, p.tracks[1].path)
+        self.assertEqual((plan["out"], plan["seconds"], plan["start"], plan["style"]), (150, 8, 3, "bass"))
+        eng.mix_state, eng.position = "ready", 149
+        pl._tick()
+        self.assertEqual(self.named(eng, "set_next") + self.named(eng, "crossfade_to"), [])
+        eng.mix_state, eng.position, eng.poll_advanced = "done", 3.1, lambda: True
+        pl._tick()
+        eng.poll_advanced, eng.mix_state = (lambda: False), None
+        self.assertEqual(pl.queue.current.title, "Mezclada 1")
+        # la siguiente no tiene: acaba como siempre, empalmando sin hueco
+        eng.position = 195
+        pl._tick()
+        self.until(lambda: self.named(eng, "set_next"))
+        self.assertEqual(len(self.named(eng, "set_mix")), 1)
+
+    def test_transitions_follow_what_changes_meanwhile(self):
+        self.player.cfg.custom_fades = True
+        p = self.playlist("Cambiante")
+        self.mix(p)
+        pl, eng = self.play(p)
+        eng.position = 130
+        pl._tick()
+        self.until(lambda: self.named(eng, "set_mix"))
+        eng.mix_state = "ready"
+        self.mix(p, style="echo")                     # se edita mientras suena: se prepara otra vez
+        pl._tick()
+        self.until(lambda: len(self.named(eng, "set_mix")) == 2)
+        self.assertEqual(self.named(eng, "set_mix")[1][1]["style"], "echo")
+        eng.mix_state = "failed"                      # el motor la ha tirado (saltar, nivelar el volumen)
+        pl._tick()
+        self.assertEqual(len(self.named(eng, "set_mix")), 3)
+        eng.mix_state = "ready"
+        pl.enqueue([Track(title="Colada", path=p.tracks[3].path, duration=100)], next_=True)
+        pl._tick()                                    # ya no va detrás la que era
+        self.assertTrue(self.named(eng, "clear_mix"))
+        eng.mix_state, eng.position = None, 150
+        pl._tick()
+        self.assertEqual(self.named(eng, "crossfade_to"), [])
+        pl.queue.remove(1)
+        pl._mix_tries = 9
+        with mock.patch.object(pl.resolver, "best_source", side_effect=OSError("sin red")):
+            pl._tick()                                # no ha dado tiempo: un fundido corto por el mismo sitio
+        self.until(lambda: self.named(eng, "crossfade_to"))
+        self.assertEqual(self.named(eng, "crossfade_to")[0][1:], (2.0, 3.0))
+        self.assertEqual(pl.queue.current.title, "Cambiante 1")
+
+    def test_transitions_can_be_turned_off_and_only_belong_to_their_playlist(self):
+        p = self.playlist("Apagada")
+        self.mix(p)
+        self.player.cfg.custom_fades = False
+        pl, eng = self.play(p)
+        eng.position = 149
+        self.assertFalse(pl._mix_tick(eng))
+        pl.cfg.custom_fades = True
+        self.assertTrue(pl._mix_tick(eng))
+        for t in pl.queue.tracks:
+            t.mix = None
+        self.assertFalse(pl._mix_tick(eng))
+
+    def test_listening_to_a_transition_keeps_the_pair_together_when_shuffled(self):
+        self.player.cfg.custom_fades = True
+        p = self.playlist("Barajada", n=12)
+        self.player.queue.shuffle = True
+        try:
+            pl, _eng = self.play(p, at=145.0, then=p.tracks[1])
+            self.assertEqual([t.title for t in pl.queue.tracks[:2]], ["Barajada 0", "Barajada 1"])
+            self.assertEqual(len(pl.queue), 12)
+        finally:
+            self.player.queue.shuffle = False
+
+    def test_transition_editor(self):
+        pl, win = self.player, self.win
+        pl.cfg.custom_fades = True
+        p = self.playlist("Editada", n=5)
+        songs = {song_id(t): Waveform(beats(bpm, 60)) for t, bpm in zip(p.tracks, (120, 124, 90, 124, 122))}
+        with mock.patch.object(mixes.waveform, "read", lambda sid, _src, _p=None: songs[sid]):
+            ed = mixes.TransitionsSheet(win, p.id, 0)
+            ed.open()
+            self.until(lambda: ed.wave.ready)
+            self.assertTrue(ed.empty.isVisible())
+            self.assertFalse(ed.controls.isVisible())
+            QTest.mouseClick(ed.b_add, Qt.MouseButton.LeftButton)
+            t = p.transitions[0]
+            self.assertEqual((t.a, t.b, t.style, t.sync), (song_id(p.tracks[0]), song_id(p.tracks[1]), "bass", True))
+            self.assertTrue(ed.controls.isVisible())
+            ed.styles._choose(5)
+            self.assertEqual(p.transitions[0].style, "echo")
+            # arrastrar la onda de arriba a la izquierda: la primera sale más tarde, y en un golpe
+            w, before = ed.wave, p.transitions[0]
+            QTest.mousePress(w, Qt.MouseButton.LeftButton, pos=QPoint(200, 10))
+            w.mouseMoveEvent(FakeMove(QPoint(240, 10)))
+            self.assertEqual(p.transitions[0], before)  # hasta que se suelta no se guarda
+            QTest.mouseRelease(w, Qt.MouseButton.LeftButton, pos=QPoint(240, 10))
+            after = p.transitions[0]
+            self.assertLess(after.out, before.out)
+            self.assertAlmostEqual((after.out / 0.5) % 1, (before.out / 0.5) % 1, delta=0.1)
+            ed._same()
+            self.assertEqual({t.style for t in p.transitions}, {"echo"})
+            self.assertEqual(len(p.transitions), 4)
+            ed._remove()
+            self.assertEqual(len(p.transitions), 3)
+            # «Mezclar todas» solo hace la que falta
+            QTest.mouseClick(ed.b_all, Qt.MouseButton.LeftButton)
+            self.until(lambda: not pl.mixing.running, 15)
+            self.assertEqual(sorted(t.style for t in p.transitions), ["bass", "echo", "echo", "echo"])
+            self.assertFalse(ed.b_all.isVisible())
+            pl.playlists.delete(p.id)                   # desaparece por debajo: se cierra sola
+            pl.library_changed.emit()
+            self.until(lambda: win.root.sheet is None)
+
+    def test_editor_says_when_a_song_cannot_be_read(self):
+        p = self.playlist("Rota", n=2)
+        with mock.patch.object(mixes.waveform, "read", side_effect=OSError("no está")):
+            ed = mixes.TransitionsSheet(self.win, p.id, 0)
+            ed.open()
+            self.until(lambda: ed.wave.error)
+            self.assertFalse(ed.b_add.isEnabled())
+            ed.finish()
+            said = []
+            self.player.toast.connect(lambda m, bad: said.append((m, bad)))
+            self.player.mixing.start(p.id)
+            self.until(lambda: said)
+            self.assertEqual(said[-1], ("No se pudo mezclar: no está", True))
+
+    def test_button_only_with_the_setting_on(self):
+        p = self.playlist("Botón")
+        win, page = self.win, self.win.settings_page
+        for on in (False, True):
+            page.fades_switch.setChecked(on)
+            self.assertEqual((self.player.cfg.custom_fades, Config.load().custom_fades), (on, on))
+            win._select_collection(("pl", p.id))
+            self.assertEqual(win.c_mix.isVisible(), on)
+        win._select_collection(("all", None))
+        self.assertFalse(win.c_mix.isVisible() or win.c_sync.isVisible() or win.banner.isVisible())
+
+    def test_share_and_open_a_playlist_with_its_transitions(self):
+        p = self.playlist("Para ti", spotify="dada")
+        t = self.mix(p)
+        QTimer.singleShot(50, lambda: self.win.root.sheet.findChildren(A.QPushButton)[1].click())
+        self.win.share_playlist(p.id)
+        path = Path(A.QApplication.clipboard().mimeData().urls()[0].toLocalFile())
+        self.assertEqual(path.name, "Para ti.beatshell.json")
+        self.assertNotIn(str(DATA_DIR), path.read_text("utf-8"))  # nada de tu equipo
+        self.assertTrue(self.win._open_path(path))
+        self.assertEqual(len([x for x in self.player.playlists.items if x.name == "Para ti"]), 1)  # ya la tenía
+        self.player.playlists.delete(p.id)
+        self.win._open_path(path)
+        new = next(x for x in self.player.playlists.items if x.name == "Para ti")
+        self.assertEqual(self.win._coll_sel, ("pl", new.id))
+        self.assertEqual(new.transitions, [t])
+        n = len(self.player.playlists.items)
+        for bad in ("{", "[]", '{"beatshell": "playlist", "playlist": {"tracks": []}}'):
+            path.write_text(bad)
+            self.win._open_path(path)
+        self.assertEqual(len(self.player.playlists.items), n)
+
+    # ------------------------------------------------------------ sincronizar con Spotify
+    def test_spotify_changes_show_a_button_or_update_themselves(self):
+        pl, win = self.player, self.win
+        p = self.playlist("De Spotify", spotify="sync")
+        songs = [t.copy() for t in p.tracks]
+        for s in songs:
+            s.path = None
+        url, remote = p.source_url, {"tracks": songs}
+        new = Track(title="Nueva", artist="Z", spotify_uri="spotify:track:nueva")
+
+        def read(ref, have, _cid, _sec, covers):
+            self.assertEqual((ref, have), ("playlist:sync", len(pl.playlists.get(p.id).sync.ids)))
+            if remote["tracks"] is None:
+                raise NotFound("no está")
+            return Collection("De Spotify", list(remote["tracks"]), "playlist", url)
+
+        with mock.patch("BeatShell.sources.spotify.current", side_effect=read):
+            win._select_collection(("pl", p.id))
+            self.assertEqual(win.c_sync.text(), "Sincronizar")
+            pl.sync.set_mode(p.id, "ask")
+            self.until(lambda: p.sync.checked and not pl.sync.busy)
+            self.assertEqual(win.c_sync.text(), "Sincronizada")
+            self.assertFalse(win.banner.isVisible())
+            remote["tracks"] = [new, *songs[1:]]
+            p.sync.checked = 0
+            pl.sync.check_all()
+            self.until(lambda: win.banner.isVisible() and not pl.sync.busy)
+            self.assertEqual(win.banner.text.text(), "Ha cambiado en Spotify: 1 nueva y 1 menos")
+            self.assertEqual(p.tracks[0].title, "De Spotify 0")  # sin tocarla hasta que se pida
+            win.banner.button.click()
+            self.until(lambda: not win.banner.isVisible() and not pl.sync.busy)
+            self.assertEqual([t.title for t in p.tracks], ["Nueva", "De Spotify 1", "De Spotify 2", "De Spotify 3"])
+            self.assertTrue(p.tracks[1].path)  # las descargas se quedan
+            self.until(lambda: not pl.sync._running)
+            pl.sync.check_all()  # recién mirada: ni se pregunta
+            self.assertFalse(pl.sync.busy)
+            pl.sync.set_mode(p.id, "auto")
+            self.until(lambda: not pl.sync.busy)
+            remote["tracks"] = songs
+            p.sync.checked = 0
+            pl.sync.check_all()
+            self.until(lambda: p.tracks[0].title == "De Spotify 0" and not pl.sync.busy)
+            self.assertFalse(win.banner.isVisible())
+            remote["tracks"] = None
+            pl.sync.check_now(p.id)
+            self.until(lambda: win.banner.isVisible() and not pl.sync.busy)
+            win.banner.button.click()  # «Dejar de sincronizar»
+            self.assertIsNone(p.sync)
+            self.assertEqual(len(p.tracks), 4)
+
+    # ------------------------------------------------------------ atajos
+    def test_shortcuts_can_be_changed(self):
+        win, sc, page, pl = self.win, self.shell.keys, self.win.settings_page, self.player
+        self.addCleanup(lambda: page._keys_changed(sc.reset()))
+        win.show_page(A.SETTINGS)
+        win.activateWindow()
+        wait(0.1)
+
+        def button(i, n=0):
+            return page.key_rows[i].itemAt(1 + n).widget()
+
+        def record(i, *press):
+            button(i).click()
+            QTest.keyClick(button(i), *press)
+            wait(0.05)
+
+        ctrl = Qt.KeyboardModifier.ControlModifier
+        record("dj", Qt.Key.Key_J, ctrl)
+        self.assertEqual(sc.keys("dj"), ["Ctrl+J"])
+        self.assertEqual(DesktopSettings.load().shortcuts, {"dj": ["Ctrl+J"]})
+        self.assertIn(sc.text("dj"), win.b_dj.toolTip())
+        was = pl.cfg.dj_mode
+        QTest.keyClick(win, Qt.Key.Key_J, ctrl)
+        self.assertNotEqual(pl.cfg.dj_mode, was)
+        QTest.keyClick(win, Qt.Key.Key_D, ctrl)  # el de antes ya no hace nada
+        self.assertNotEqual(pl.cfg.dj_mode, was)
+        pl.toggle_dj()
+        record("dj", Qt.Key.Key_S, ctrl)  # era de «Aleatorio»: solo puede hacer una cosa
+        self.assertEqual((sc.keys("dj"), sc.keys("shuffle")), (["Ctrl+S"], []))
+        self.assertEqual(win.b_shuffle.toolTip(), "Aleatorio")
+        record("dj", Qt.Key.Key_C, ctrl)  # copiar no se toca
+        self.assertEqual(sc.keys("dj"), ["Ctrl+S"])
+        record("dj", Qt.Key.Key_Escape)
+        self.assertEqual(sc.keys("dj"), ["Ctrl+S"])
+        record("mute", Qt.Key.Key_Backspace)
+        self.assertEqual((sc.keys("mute"), button("mute")._text()), ([], "Sin atajo"))
+        page.key_rows["shuffle"].itemAt(0).widget().click()  # volver al de fábrica se lo quita al otro
+        wait(0.05)
+        self.assertEqual((sc.keys("dj"), sc.keys("shuffle")), ([], ["Ctrl+S"]))
+        page.keys_reset.click()
+        wait(0.05)
+        self.assertEqual((sc.changed, sc.keys("dj"), sc.keys("mute")), ({}, ["Ctrl+D"], ["M"]))
+        self.assertFalse(page.keys_reset.isEnabled())
 
     # ------------------------------------------------------------ no gastar por gastar
     def test_glass_does_not_repaint_itself_forever(self):
@@ -374,9 +707,13 @@ class Window(unittest.TestCase):
         self.assertEqual(win.profile.add.text(), "Añadir 1 playlist")
         got = []
         win.profile.chosen.disconnect()
-        win.profile.chosen.connect(lambda prof, refs: got.append((prof.id, refs)))
+        win.profile.chosen.connect(lambda prof, refs, mode: got.append((prof.id, refs, mode)))
         win.profile.add.click()
-        self.assertEqual(got, [("ana.r", [("playlist:b", "Correr")])])
+        win.profile.modes._choose(2)
+        win.profile.add.click()
+        self.assertEqual(got, [("ana.r", [("playlist:b", "Correr")], ""), ("ana.r", [("playlist:b", "Correr")], "auto")])
+        self.assertEqual(self.player.cfg.sync_mode, "auto")  # para la próxima
+        self.player.cfg.sync_mode = ""
         win._set_mode(False)
 
     def test_nobody_with_that_name(self):
@@ -425,6 +762,24 @@ class Window(unittest.TestCase):
         self.assertEqual(find.call_args.args, ("lolamar_", {"x7k2p9q4": "lolamar_"}))
 
 
+class Keys(unittest.TestCase):
+    def test_defaults_do_not_clash(self):
+        keys = [k for ks in shortcuts.DEFAULTS.values() for k in ks]
+        self.assertEqual(len(keys), len(set(keys)))
+        self.assertEqual([shortcuts.normal(k) for k in keys], keys)
+        self.assertFalse(set(keys) & shortcuts.RESERVED)
+
+    def test_what_is_saved_is_not_trusted(self):
+        saved = {"dj": ["ctrl+j", 3, "?+?", "Ctrl+C"], "nada": ["X"], "mute": "M", "next": [], "prev": ["Ctrl+C"]}
+        sc = shortcuts.Shortcuts(saved)
+        self.assertEqual(sc.changed, {"dj": ["Ctrl+J"], "next": []})
+        self.assertEqual((sc.keys("prev"), sc.keys("next")), (["Ctrl+Left"], []))
+
+    def test_only_safe_ones_go_in_the_mac_menu(self):
+        self.assertEqual([shortcuts.for_menu(k) for k in ("Ctrl+S", "Ctrl+Right", "M", "Space", "Shift+A", "Ctrl+,", "Ctrl++")],
+                         [True, False, False, False, False, True, True])
+
+
 class Looks(unittest.TestCase):
     """La forma de cada sistema (en las pruebas se ve la del sistema en que corren)."""
 
@@ -440,12 +795,11 @@ class Looks(unittest.TestCase):
             self.assertEqual(look.detect().key, "win")
 
     def test_shortcuts_are_written_like_the_system_does(self):
-        from beatshell_desktop import look
+        from beatshell_desktop import look, shortcuts
 
-        with mock.patch.object(look, "LOOK", look.LOOKS["mac"]):
-            self.assertEqual(look.keys("Aleatorio (Ctrl+S)"), "Aleatorio (⌘S)")
-        with mock.patch.object(look, "LOOK", look.LOOKS["win"]):
-            self.assertEqual(look.keys("Aleatorio (Ctrl+S)"), "Aleatorio (Ctrl+S)")
+        for key, want in (("mac", ["⇧⌘S", "⌘ Espacio", "⌘→", "M"]), ("win", ["Ctrl+Mayús+S", "Ctrl+Espacio", "Ctrl+→", "M"])):
+            with mock.patch.object(shortcuts, "LOOK", look.LOOKS[key]):
+                self.assertEqual([shortcuts.label(k) for k in ("Ctrl+Shift+S", "Ctrl+Space", "Ctrl+Right", "M")], want)
 
     def test_mac_window_buttons_line_up_with_the_search_box(self):
         from beatshell_desktop import look

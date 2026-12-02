@@ -24,6 +24,7 @@ from . import __version__, icons, logo, memory, style, system, workers
 from .glass import Effects
 from .player import Player
 from .settings import DesktopSettings
+from .shortcuts import Shortcuts
 
 SERVER_NAME = "beatshell-desktop-" + hashlib.sha1(str(DATA_DIR).encode()).hexdigest()[:10]
 
@@ -55,6 +56,7 @@ class Shell(QObject):
         super().__init__()
         self.app = app
         self.settings = DesktopSettings.load()
+        self.keys = Shortcuts(self.settings.shortcuts)
         self.palette_key, self.mode = self.settings.palette, self.settings.mode
         forced = os.environ.get("BEATSHELL_THEME", "")  # «ice», «dark»… o «ice:light»
         if forced:
@@ -285,6 +287,8 @@ class Shell(QObject):
         self.settings.save()
 
     def _app_state(self, state) -> None:  # noqa: ANN001
+        if state == Qt.ApplicationState.ApplicationActive and self.player.booted:
+            self.player.sync.app_active()
         # macOS: pulsar el icono del Dock (o reabrir la app) con la ventana cerrada la recupera.
         if (sys.platform == "darwin" and self.background and state == Qt.ApplicationState.ApplicationActive
                 and time.monotonic() - self._bg_since > 1.5):

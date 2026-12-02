@@ -6,11 +6,25 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
-from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QAbstractButton,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from BeatShell.sync import ASK, AUTO, MODES
 
 from . import icons
+from .glass import Sheet
 from .look import LOOK
-from .widgets import _thumb_track, covers, paint_cover, scaled
+from .spotify_sync import GONE, ago
+from .widgets import Segments, _thumb_track, covers, paint_cover, scaled
 
 if TYPE_CHECKING:
     from BeatShell.sources.spotify import Profile
@@ -99,8 +113,15 @@ class _Row(QAbstractButton):
             p.drawPixmap(QPointF(c.x() - 9, c.y() - 9), icons.pixmap("check", t.accent_text, 18))
 
 
+SYNC_HINTS = {
+    "": "Se copian como están ahora y ya no cambian.",
+    ASK: "Si cambian en Spotify, la playlist te avisa con un botón para ponerla al día.",
+    AUTO: "Si cambian en Spotify, aquí se ponen al día solas.",
+}
+
+
 class ProfilePage(QWidget):
-    chosen = Signal(object, list)  # (perfil, [(ref, nombre)…])
+    chosen = Signal(object, list, str)  # (perfil, [(ref, nombre)…], modo de sincronización)
 
     def __init__(self, win: "MainWindow") -> None:
         super().__init__()
@@ -238,6 +259,8 @@ class ProfilePage(QWidget):
         h.addStretch(1)
         lay.addLayout(h)
         lay.addSpacing(8)
+        lay.addWidget(self._sync_card())
+        lay.addSpacing(8)
         have = {p.source_url for p in self.win.player.playlists.items if p.source_url}
         for ref, name in prof.playlists:
             url = "https://open.spotify.com/" + ref.replace(":", "/")
@@ -247,6 +270,34 @@ class ProfilePage(QWidget):
             lay.addWidget(row)
             self.rows.append(row)
         lay.addStretch(1)
+
+    def _sync_card(self) -> QWidget:
+        """¿Se quedan como están o siguen a las de Spotify? Se recuerda para la próxima."""
+        cfg = self.win.player.cfg
+        self.mode = cfg.sync_mode if cfg.sync_mode in MODES else ""
+        card = QWidget(objectName="setCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        h = QHBoxLayout(card)
+        h.setContentsMargins(20, 12, 16, 12)
+        h.setSpacing(16)
+        txt = QVBoxLayout()
+        txt.setSpacing(2)
+        txt.addWidget(QLabel("Mantener sincronizadas", objectName="setLabel"))
+        hint = QLabel(SYNC_HINTS[self.mode], objectName="setHint")
+        hint.setWordWrap(True)
+        hint.setMinimumHeight(hint.fontMetrics().height() * 2)
+        txt.addWidget(hint)
+        h.addLayout(txt, 1)
+        self.modes = Segments(self.t, list(MODES.items()), self.mode, "Mantener sincronizadas")
+        self.modes.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
+        def choose(mode: str) -> None:
+            self.mode = cfg.sync_mode = mode
+            hint.setText(SYNC_HINTS[mode])
+
+        self.modes.chosen.connect(choose)
+        h.addWidget(self.modes)
+        return card
 
     def _toggle_all(self) -> None:
         on = not all(r.isChecked() for r in self.rows)
@@ -268,7 +319,7 @@ class ProfilePage(QWidget):
     def _accept(self) -> None:
         refs = self.selected()
         if refs:
-            self.chosen.emit(self.prof, refs)
+            self.chosen.emit(self.prof, refs, self.mode)
 
     def _place(self) -> None:
         self.add.adjustSize()
@@ -278,3 +329,135 @@ class ProfilePage(QWidget):
     def resizeEvent(self, e) -> None:  # noqa: ANN001, N802
         super().resizeEvent(e)
         self._place()
+
+
+# ====================================================================== una playlist sincronizada
+class SyncBanner(QFrame):
+    """En la cabecera de la playlist: qué ha cambiado en Spotify y el botón para ponerla al día."""
+
+    def __init__(self, win: "MainWindow") -> None:
+        super().__init__(objectName="banner")
+        self.win, self.t, self.pid = win, win.t, ""
+        self._icon = "sync"
+        h = QHBoxLayout(self)
+        h.setContentsMargins(52, 9, 10, 9)
+        h.setSpacing(12)
+        self.text = QLabel("", objectName="bannerText")
+        self.text.setWordWrap(True)
+        h.addWidget(self.text, 1)
+        self.button = QPushButton("Actualizar", objectName="primary")
+        self.button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.button.clicked.connect(self._act)
+        h.addWidget(self.button)
+        self.hide()
+
+    def _act(self) -> None:
+        p = self.win.player.playlists.get(self.pid)
+        if p is not None and p.sync:
+            self.win.player.sync.set_mode(self.pid, "") if p.sync.gone else self.win.player.sync.refresh(self.pid)
+
+    def show_for(self, p) -> bool:  # noqa: ANN001
+        """Devuelve si ha cambiado de alto o de visible."""
+        was = self.isHidden()
+        s = p.sync if p is not None else None
+        self.pid = p.id if p is not None else ""
+        busy = self.pid in self.win.player.sync.busy
+        if s is None or not (s.gone or s.pending):
+            self.hide()
+            return not was
+        self._icon = "warn" if s.gone else "sync"
+        self.text.setText(GONE if s.gone else f"Ha cambiado en Spotify: {s.pending.text}")
+        self.button.setText("Dejar de sincronizar" if s.gone else "Actualizando…" if busy else "Actualizar")
+        self.button.setEnabled(not busy)
+        self.show()
+        self.update()
+        return was
+
+    def paintEvent(self, e) -> None:  # noqa: ANN001, N802
+        super().paintEvent(e)
+        p = QPainter(self)
+        p.drawPixmap(QPointF(19, (self.height() - 20) / 2), icons.pixmap(self._icon, self.t.accent, 20))
+
+
+class _Choice(QAbstractButton):
+    """Una opción con su explicación."""
+
+    def __init__(self, t: "Theme", title: str, text: str) -> None:
+        super().__init__()
+        self.t, self.sub = t, text
+        self.setText(title)
+        self.setCheckable(True)
+        self.setAutoExclusive(True)
+        self.setFixedHeight(66)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.setAccessibleName(f"{title}. {text}")
+
+    def paintEvent(self, _e) -> None:  # noqa: ANN001, N802
+        t, p, on = self.t, QPainter(self), self.isChecked()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        tint = QColor(t.accent)
+        tint.setAlphaF(0.15)
+        p.setPen(QPen(QColor(t.accent) if on or self.hasFocus() else t.hairline(), 1))
+        p.setBrush(tint if on else t.frost(1.7 if self.underMouse() else 1.0))
+        p.drawRoundedRect(r, LOOK.row_r, LOOK.row_r)
+        c = QPointF(r.left() + 25, r.center().y())
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(t.accent if on else t.faint), 2))
+        p.drawEllipse(c, 8.5, 8.5)
+        if on:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(t.accent))
+            p.drawEllipse(c, 4.5, 4.5)
+        f = QFont(self.font())
+        f.setPixelSize(14)
+        f.setWeight(QFont.Weight.Bold)
+        fm, fs = QFontMetrics(f), QFontMetrics(self.font())
+        box = r.adjusted(48, 0, -14, 0)
+        y = r.center().y() - (fm.height() + fs.height() + 2) / 2
+        p.setFont(f)
+        p.setPen(QColor(t.text))
+        p.drawText(QRectF(box.left(), y, box.width(), fm.height()), Qt.AlignmentFlag.AlignLeft, self.text())
+        p.setFont(self.font())
+        p.setPen(QColor(t.muted))
+        p.drawText(QRectF(box.left(), y + fm.height() + 2, box.width(), fs.height()), Qt.AlignmentFlag.AlignLeft,
+                   fs.elidedText(self.sub, Qt.TextElideMode.ElideRight, int(box.width())))
+
+
+def sync_sheet(win: "MainWindow", pid: str) -> None:
+    """Cómo sigue esta playlist a la de Spotify."""
+    p, sync = win.player.playlists.get(pid), win.player.sync
+    if p is None or not p.syncable:
+        return
+    s = Sheet(win, 500)
+    s.heading("Sincronizar con Spotify", "Se mira al abrir BeatShell, al conectarte a una red y cada media hora. "
+                                         "Las canciones que añadas tú no se tocan.")
+    s.v.addSpacing(8)
+    now = p.sync.mode if p.sync else ""
+    for mode, title, text in (("", "No sincronizar", "Se queda como está"),
+                              (ASK, "Avisarme", "Si cambia en Spotify, sale un botón para ponerla al día"),
+                              (AUTO, "Automática", "Se pone al día sola")):
+        c = _Choice(win.t, title, text)
+        c.setChecked(mode == now)
+        c.clicked.connect(lambda _=False, m=mode: (sync.set_mode(pid, m) if m != now else None, s.finish(None)))
+        s.v.addWidget(c)
+    row = QHBoxLayout()
+    row.setContentsMargins(0, 12, 0, 0)
+    row.setSpacing(12)
+    when = QLabel("", objectName="setHint")
+    if p.sync:
+        text = ago(p.sync.checked)
+        when.setText(text[0].upper() + text[1:])
+    row.addWidget(when, 1)
+    if p.sync:
+        check = QPushButton("Comprobar ahora")
+        check.clicked.connect(lambda: (sync.check_now(pid), s.finish(None)))
+        check.setCursor(Qt.CursorShape.PointingHandCursor)
+        row.addWidget(check)
+    ok = QPushButton("Listo", objectName="primary")
+    ok.clicked.connect(lambda: s.finish(None))
+    ok.setCursor(Qt.CursorShape.PointingHandCursor)
+    row.addWidget(ok)
+    s.v.addLayout(row)
+    s.run()

@@ -26,6 +26,14 @@ Un ejecutable para **macOS, Windows y Linux**, sin instalar Python.
   nombre como usuario; si tu cuenta tiene un código aleatorio, *Buscar en Spotify* abre
   Spotify con tu nombre ya escrito: entra en tu perfil, *⋯ → Compartir → Copiar enlace* y vuelve. BeatShell lo
   abre solo y lo recuerda en tu equipo: desde entonces sales al escribir tu nombre.
+- **Transiciones personalizadas**: decide cómo se mezcla cada canción de una playlist con la siguiente.
+  [Cómo funcionan](#transiciones-personalizadas).
+- **Playlists de Spotify sincronizadas**: al copiarlas eliges si se quedan como están, si te avisan cuando
+  cambien (con un botón para ponerlas al día) o si se actualizan solas. [Detalles](#sincronizar-con-spotify).
+- **Compartir una playlist** con sus transiciones: clic derecho → *Compartir…* la guarda o la copia como
+  archivo `.beatshell.json`. Se abre arrastrándolo a la ventana, desde **+** o en la app de Android. No lleva
+  el audio ni nada de tu equipo.
+- **Atajos de teclado a tu gusto**, en Ajustes.
 - **Paletas**: Game Boy, Neón, Sunset, Ice, Mono y BeatShell, cada una en claro, oscuro o automático
   (y Claro, que siempre lo es). Cambian toda la ventana y el icono, en vivo, desde **Ajustes**.
 - **Tres formas de gastar menos**: modo gaming, segundo plano y bajo consumo con la ventana abierta.
@@ -91,7 +99,39 @@ beatshell-desktop --segundo-plano "lofi hip hop"
 Si BeatShell ya está abierto, volver a abrirlo lo trae al frente (no arranca otro).
 `--segundo-plano` lo manda a segundo plano y `--salir` lo cierra.
 
+## Transiciones personalizadas
+
+Actívalas en **Ajustes → Reproducción → Transiciones personalizadas**. Desde entonces, cada playlist tiene un
+botón **Transiciones**:
+
+- Se ven las dos ondas enfrentadas, la que sale arriba y la que entra abajo: lo que está una encima de otra
+  suena a la vez. Arrástralas para elegir por dónde sale y por dónde entra cada una.
+- Siete estilos: suave, mezcla, graves (se intercambian los bajos, como en una cabina), filtro, subida, eco y corte.
+- Duración, momento del cambio e **igualar el ritmo**: si los tempos se parecen, la que sale se acelera o se
+  frena un poco, sin cambiar de tono, para que los golpes de las dos caigan a la vez.
+- *Escuchar* pone los segundos de antes y la mezcla. *Automática* la calcula escuchando las dos canciones,
+  *Usar en todas* lleva ese estilo a toda la playlist y **Mezclar todas** crea las que falten.
+
+Se guardan solas, dentro de la playlist. La mezcla se prepara antes de que llegue y se empalma en la muestra
+exacta, también en segundo plano y en modo gaming. Si no da tiempo a prepararla (saltas justo al final, o va
+lenta la red), se hace un fundido corto por el mismo sitio. Cada canción se lee entera una vez para dibujar su
+onda; después queda guardada.
+
+Las mezclas que hagas en la app de Spotify no se pueden copiar: Spotify no las publica.
+
+## Sincronizar con Spotify
+
+Al copiar playlists de un perfil, elige **Mantener sincronizadas**: *No*, *Avisarme* o *Automática*. Se puede
+cambiar después con el botón *Sincronizar* de la playlist.
+
+BeatShell mira si han cambiado al abrirse, al conectarse a una red, al volver a la app y cada media hora
+mientras está abierto. Lo que añadas tú a la playlist se queda, igual que tus descargas. Con playlists de más de 100
+canciones hacen falta las credenciales de la API (en Ajustes): sin ellas Spotify solo enseña las 100 primeras
+y, para no borrarte el resto, no se toca nada.
+
 ## Atajos
+
+Se cambian en **Ajustes → Atajos de teclado**: pulsa en la tecla y luego la combinación nueva. Estos son los de fábrica:
 
 | Tecla | Acción |
 |---|---|
@@ -99,9 +139,9 @@ Si BeatShell ya está abierto, volver a abrirlo lo trae al frente (no arranca ot
 | `Ctrl/⌘ →` `Ctrl/⌘ ←` | Siguiente / anterior |
 | `Mayús →` `Mayús ←` | ±10 s |
 | `Ctrl/⌘ ↑` `Ctrl/⌘ ↓` · `M` | Volumen · silencio |
-| `Ctrl/⌘ F` o `/` | Ir al buscador |
+| `Ctrl/⌘ F`, `Ctrl/⌘ K` o `/` | Ir al buscador |
 | `Ctrl/⌘ S` · `Ctrl/⌘ R` | Aleatorio · repetir |
-| `Ctrl/⌘ 1…4` | Buscar · Cola · Biblioteca · Descargas |
+| `Ctrl/⌘ 0…4` | Sonando · Buscar · Cola · Biblioteca · Descargas |
 | `Ctrl/⌘ O` · `Ctrl/⌘ N` | Añadir carpeta de música · nueva playlist |
 | `Ctrl/⌘ D` · `Ctrl/⌘ E` | Modo DJ · ecualizador |
 | `Ctrl/⌘ G` · `Ctrl/⌘ B` | Modo gaming · segundo plano |
@@ -109,7 +149,7 @@ Si BeatShell ya está abierto, volver a abrirlo lo trae al frente (no arranca ot
 | `Supr` | Quitar de la cola / de la playlist |
 
 Las teclas multimedia del teclado (▶︎⏸ ⏭ ⏮) también funcionan mientras la ventana está activa.
-También puedes **arrastrar** carpetas, archivos de audio, `.m3u8` o enlaces a la ventana.
+También puedes **arrastrar** carpetas, archivos de audio, playlists (`.beatshell.json`, `.m3u8`) o enlaces a la ventana.
 
 ## Desarrollo
 
@@ -129,6 +169,9 @@ beatshell_desktop/
   app.py       ventana principal: barra lateral, buscador, páginas, reproductor
   home.py      «Sonando»: portada, espectro y ecualizador
   spotify_page.py  perfiles de Spotify: elegir el tuyo y sus playlists
+  spotify_sync.py  cuándo se miran las playlists sincronizadas
+  mixes.py     editor de transiciones y «Mezclar todas»
+  shortcuts.py atajos de teclado: cuáles son, cómo se escriben y cómo se graban
   look.py      la forma de la interfaz en cada sistema
   glass.py     el cristal: desenfoque, refracción, menús, hojas y avisos
   system.py    lo propio de cada sistema: barra de título y prioridad del proceso

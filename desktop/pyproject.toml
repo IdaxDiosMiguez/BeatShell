@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "BeatShell-Desktop"
-version = "0.2.1"
+version = "0.3.0"
 description = "BeatShell con ventana: reproductor de música limpio y rápido para macOS, Windows y Linux."
 requires-python = ">=3.10"
 license = { text = "GPL-2.0-only" }

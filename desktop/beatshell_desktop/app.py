@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QRect, QRectF, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QImage, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -40,14 +40,16 @@ from BeatShell.library import (
 )
 from BeatShell.models import Track, fmt_time
 from BeatShell.sources import Collection, classify
+from BeatShell.transitions import SHARE_EXT, is_shared, read_shared, share
 
-from . import logo, style, system, workers
-from .glass import SHADOW, Ambient, Backdrop, GlassMenu, GlassPanel, ask_text, confirm
+from . import logo, mixes, style, system, workers
+from .glass import SHADOW, Ambient, Backdrop, GlassMenu, GlassPanel, Sheet, ask_text, confirm
 from .home import EQ_H, EqPanel, HomePage
 from .player import PlayContext
 from .settings_page import SettingsPage
 from .widgets import (
     ROLE_ART,
+    ROLE_MARK,
     ROLE_SUB,
     Bar,
     Chip,
@@ -58,6 +60,7 @@ from .widgets import (
     Elided,
     HeroCover,
     NavButton,
+    Pill,
     PlayButton,
     Toast,
     Toggle,
@@ -65,8 +68,9 @@ from .widgets import (
     covers,
     mosaic_sources,
 )
-from .look import LOOK, keys
-from .spotify_page import ProfilePage
+from .look import LOOK
+from .shortcuts import for_menu
+from .spotify_page import ProfilePage, SyncBanner, sync_sheet
 
 if TYPE_CHECKING:
     from .shell import Shell
@@ -280,6 +284,7 @@ class MainWindow(QMainWindow):
             self.drag[1].setGeometry(x, 0, cw, 40 if home else TOP)
             self.drag[2].setGeometry(x + 30 + sw + SHADOW, 0, max(0, cw - sw - 30 - SHADOW), TOP + TOP_H)
             self.drag[0].raise_()
+        self._fit_actions()
         self.modes.adjustSize()
         self.modes.move(x + 30, TOP + TOP_H + 14)
         pw = min(cw - 2 * GAP - 4, 1060)
@@ -363,7 +368,7 @@ class MainWindow(QMainWindow):
         m.addAction("Nueva playlist", self._new_playlist)
         m.addAction("Añadir carpeta de música…", self._pick_folder)
         m.addAction("Importar de Spotify…", self._import_spotify_dialog)
-        m.addAction("Importar playlist (.m3u8)…", self._import_playlist)
+        m.addAction("Importar archivo de playlist…", self._import_playlist)
         m.addSeparator()
         m.addAction("Volver a leer la biblioteca", self.player.rescan)
         m.exec(self.b_add.mapToGlobal(QPoint(0, self.b_add.height() + 4)))
@@ -460,16 +465,29 @@ class MainWindow(QMainWindow):
         p = Page("Biblioteca", self.c_list, hero=self.c_hero)
         self.c_play = p.button("Reproducir", primary=True)
         self.c_shuffle = p.button("Aleatorio")
-        self.c_dl = p.button("Descargar")
-        self.c_dl.setToolTip("Descargar todas en MP3")
+        self.c_dl = Pill(self.t, "download", "Descargar", "Descargar todas en MP3")
+        self.c_mix = Pill(self.t, "mix", "Transiciones", "Cómo se pasa de una canción a otra en esta playlist")
+        self.c_sync = Pill(self.t, "sync", "Sincronizar", "Mantenerla igual que en Spotify")
+        for b in (self.c_dl, self.c_mix, self.c_sync):
+            p.actions.insertWidget(p.actions.count() - 1, b)
         self.c_filter = QLineEdit(objectName="filter")
         self.c_filter.setPlaceholderText("Filtrar")
         self.c_filter.setMinimumWidth(96)
         self.c_filter.setMaximumWidth(190)
         self.c_filter.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         p.actions.addWidget(self.c_filter, 2)
+        self.banner = SyncBanner(self)
+        p.head.layout().insertWidget(p.head.layout().count() - 1, self.banner)
         self.p_coll = p
         return p
+
+    def _fit_actions(self) -> None:
+        """Si no caben todos los botones de la playlist, los secundarios se quedan en su icono."""
+        pills = [b for b in (self.c_dl, self.c_mix, self.c_sync) if not b.isHidden()]
+        room = self.stack.width() - 76 - self.c_filter.minimumWidth() - 9 * (len(pills) + 3)
+        wide = self.c_play.sizeHint().width() + self.c_shuffle.sizeHint().width() + sum(b.full_width() for b in pills)
+        for b in pills:
+            b.set_compact(wide > room)
 
     def _build_downloads_page(self) -> QWidget:
         self.d_model = DownloadModel()
@@ -529,11 +547,11 @@ class MainWindow(QMainWindow):
         row.setSpacing(8)
         row.addStretch(1)
         t = self.t
-        self.b_shuffle = Toggle(t, "shuffle", keys("Aleatorio (Ctrl+S)"), 40, 36, 18)
-        self.b_prev = Toggle(t, "prev", keys("Anterior (Ctrl+←)"), 44, 36, 22)
+        self.b_shuffle = Toggle(t, "shuffle", "Aleatorio", 40, 36, 18)
+        self.b_prev = Toggle(t, "prev", "Anterior", 44, 36, 22)
         self.b_play = PlayButton(t, 40)
-        self.b_next = Toggle(t, "next", keys("Siguiente (Ctrl+→)"), 44, 36, 22)
-        self.b_repeat = Toggle(t, "repeat", keys("Repetir (Ctrl+R)"), 40, 36, 18)
+        self.b_next = Toggle(t, "next", "Siguiente", 44, 36, 22)
+        self.b_repeat = Toggle(t, "repeat", "Repetir", 40, 36, 18)
         for b in (self.b_shuffle, self.b_prev, self.b_play, self.b_next, self.b_repeat):
             row.addWidget(b)
         row.addStretch(1)
@@ -566,11 +584,11 @@ class MainWindow(QMainWindow):
         rr.setContentsMargins(0, 0, 0, 0)
         rr.setSpacing(1)
         rr.addStretch(1)
-        self.b_eq = Toggle(t, "eq", keys("Ecualizador (Ctrl+E)"), 38, 36, 18)
-        self.b_dj = Toggle(t, "dj", keys("Modo DJ (Ctrl+D)"), 38, 36, 18)
-        self.b_game = Toggle(t, "gamepad", keys("Modo gaming: cierra la ventana y la música casi no gasta (Ctrl+G)"), 38, 36, 19)
-        self.b_bg = Toggle(t, "moon", keys("Segundo plano: cierra la ventana y sigue sonando (Ctrl+B)"), 38, 36, 18)
-        self.b_vol = Toggle(t, "volume", "Silenciar (M)", 38, 36, 18)
+        self.b_eq = Toggle(t, "eq", "Ecualizador", 38, 36, 18)
+        self.b_dj = Toggle(t, "dj", "Modo DJ", 38, 36, 18)
+        self.b_game = Toggle(t, "gamepad", "Modo gaming", 38, 36, 19)
+        self.b_bg = Toggle(t, "moon", "Segundo plano", 38, 36, 18)
+        self.b_vol = Toggle(t, "volume", "Silenciar", 38, 36, 18)
         self.b_game.clicked.connect(self.shell.go_gaming)
         self.b_bg.clicked.connect(self.shell.go_background)
         self.vol = Bar(t, live=True, gradient=False, wheel_step=0.05)
@@ -603,7 +621,8 @@ class MainWindow(QMainWindow):
         for sig, slot in ((pl.now_changed, self._on_now), (pl.state_changed, self._on_state),
                           (pl.queue_changed, self._refresh_queue), (pl.position, self._on_position),
                           (pl.toast, self.toast.show_message), (pl.job_changed, self._on_job),
-                          (pl.library_changed, self._on_library_changed), (pl.scanning, self._on_scanning)):
+                          (pl.library_changed, self._on_library_changed), (pl.scanning, self._on_scanning),
+                          (pl.sync.changed, self._on_sync), (pl.mixing.changed, self._on_mixing)):
             sig.connect(slot)
             self._conns.append((sig, slot))
 
@@ -634,13 +653,15 @@ class MainWindow(QMainWindow):
         self.q_list.menu.connect(lambda rows, pos: self._track_menu(self.q_list, rows, pos))
         self.q_clear.clicked.connect(pl.clear_queue)
         # biblioteca
-        self.c_list.play_row.connect(lambda r: pl.play_list(self.c_list.tracks, r,
-                                                            context=self._coll_context()))
+        self.c_list.play_row.connect(lambda r: pl.play_list(self.c_list.tracks, r, context=self._coll_context(),
+                                                            mix=self._coll_mix()))
         self.c_list.menu.connect(lambda rows, pos: self._track_menu(self.c_list, rows, pos))
         self.c_list.delete_rows.connect(self._remove_from_playlist)
         self.c_play.clicked.connect(self._play_collection)
         self.c_shuffle.clicked.connect(self._shuffle_collection)
         self.c_dl.clicked.connect(self._download_collection)
+        self.c_mix.clicked.connect(lambda: self.edit_transitions(self._coll_sel[1]))
+        self.c_sync.clicked.connect(lambda: sync_sheet(self, self._coll_sel[1]))
         self._filter_timer = QTimer(self, singleShot=True, interval=120)
         self._filter_timer.timeout.connect(self._apply_filter)
         self.c_filter.textChanged.connect(lambda _t: self._filter_timer.start())
@@ -651,38 +672,21 @@ class MainWindow(QMainWindow):
 
     def _shortcuts(self) -> None:
         pl = self.player
-        binds = {
-            "Space": pl.toggle_pause,
-            "Ctrl+Right": pl.next,
-            "Ctrl+Left": pl.prev,
-            "Shift+Right": lambda: pl.seek_relative(10),
-            "Shift+Left": lambda: pl.seek_relative(-10),
-            "Ctrl+Up": lambda: pl.set_volume(pl.volume + 5),
-            "Ctrl+Down": lambda: pl.set_volume(pl.volume - 5),
-            "M": pl.toggle_mute,
-            "Ctrl+S": pl.toggle_shuffle,
-            "Ctrl+R": pl.cycle_repeat,
-            "Ctrl+F": self.focus_search,
-            "Ctrl+L": self.focus_search,
-            "Ctrl+K": self.focus_search,
-            "/": self.focus_search,
-            "Ctrl+1": lambda: self.show_page(SEARCH),
-            "Ctrl+2": lambda: self.show_page(QUEUE),
-            "Ctrl+3": lambda: self._select_collection(("all", None)),
-            "Ctrl+4": lambda: self.show_page(DOWNLOADS),
-            "Ctrl+O": self._pick_folder,
-            "Ctrl+N": self._new_playlist,
-            "Ctrl+D": pl.toggle_dj,
-            "Ctrl+B": self.shell.go_background,
-            "Ctrl+G": self.shell.go_gaming,
-            "Ctrl+E": self.toggle_eq,
-            "Ctrl+,": lambda: self.show_page(SETTINGS),
-            "Ctrl+Q": self.shell.quit,
+        self.commands = {
+            "play": pl.toggle_pause, "next": pl.next, "prev": pl.prev,
+            "forward": lambda: pl.seek_relative(10), "rewind": lambda: pl.seek_relative(-10),
+            "louder": lambda: pl.set_volume(pl.volume + 5), "quieter": lambda: pl.set_volume(pl.volume - 5),
+            "mute": pl.toggle_mute, "shuffle": pl.toggle_shuffle, "repeat": pl.cycle_repeat, "dj": pl.toggle_dj,
+            "eq": self.toggle_eq, "find": self.focus_search,
+            "home": lambda: self.show_page(HOME), "search": lambda: self.show_page(SEARCH),
+            "queue": lambda: self.show_page(QUEUE), "songs": lambda: self._select_collection(("all", None)),
+            "downloads": lambda: self.show_page(DOWNLOADS), "settings": lambda: self.show_page(SETTINGS),
+            "new": self._new_playlist, "folder": self._pick_folder, "gaming": self.shell.go_gaming,
+            "background": self.shell.go_background, "quit": self.shell.quit,
         }
-        for seq in system.menu_bar(self, binds):  # macOS: estos ya los lleva la barra de menús
-            del binds[seq]
-        for seq, fn in binds.items():
-            QShortcut(QKeySequence(seq), self, activated=fn)
+        self._menu_actions = system.menu_bar(self, self.commands)  # macOS: la barra de menús de arriba
+        self._bound: list[QShortcut] = []
+        self.bind_keys()
         for key, fn in ((Qt.Key.Key_MediaPlay, pl.toggle_pause),
                         (Qt.Key.Key_MediaTogglePlayPause, pl.toggle_pause),
                         (Qt.Key.Key_MediaPause, pl.toggle_pause),
@@ -690,6 +694,29 @@ class MainWindow(QMainWindow):
                         (Qt.Key.Key_MediaPrevious, pl.prev)):
             QShortcut(QKeySequence(key), self, activated=fn)
         QShortcut(QKeySequence("Escape"), self.root, activated=self._escape)
+
+    def bind_keys(self, on: bool = True) -> None:
+        """Pone los atajos como están en los ajustes. Con `on=False`, los suelta (se está grabando uno nuevo)."""
+        for old in self._bound:
+            old.setEnabled(False)
+            old.deleteLater()
+        self._bound = []
+        for i, fn in self.commands.items():
+            keys = self.shell.keys.keys(i) if on else []
+            action = self._menu_actions.get(i)
+            if action is not None:
+                mine = next((k for k in keys if for_menu(k)), None)
+                action.setShortcut(QKeySequence(mine or ""))
+                keys = [k for k in keys if k != mine]
+            self._bound += [QShortcut(QKeySequence(k), self, activated=fn) for k in keys]
+        tip = self.shell.keys.tip
+        self.b_prev.set_state(False, tip=tip("Anterior", "prev"))
+        self.b_next.set_state(False, tip=tip("Siguiente", "next"))
+        self.b_shuffle.setToolTip(tip("Aleatorio", "shuffle"))
+        self.b_vol.setToolTip(tip("Silenciar", "mute"))
+        self.b_game.set_state(False, tip=tip("Modo gaming: cierra la ventana y la música casi no gasta", "gaming"))
+        self.b_bg.set_state(False, tip=tip("Segundo plano: cierra la ventana y sigue sonando", "background"))
+        self._on_state()
 
     # ------------------------------------------------------------ navegación
     def show_page(self, page: int) -> None:
@@ -780,18 +807,20 @@ class MainWindow(QMainWindow):
         self.b_play.set_icon_name("pause" if playing or pl.loading else "play")
         self.b_play.set_loading(loading)
         self.seek.set_loading(loading)
-        self.b_play.setToolTip("Cargando…" if loading else "Reproducir / pausa (Espacio)")
+        tip = self.shell.keys.tip
+        self.b_play.setToolTip("Cargando…" if loading else tip("Reproducir o pausar", "play"))
         self.b_shuffle.set_state(pl.queue.shuffle)
         rep = pl.queue.repeat
         self.b_repeat.set_state(rep != "off", "repeat-one" if rep == "one" else "repeat",
-                                {"off": "Repetir: no", "all": "Repetir: toda la cola",
-                                 "one": "Repetir: esta canción"}[rep] + keys(" (Ctrl+R)"))
+                                tip({"off": "Repetir: no", "all": "Repetir: toda la cola",
+                                     "one": "Repetir: esta canción"}[rep], "repeat"))
         vol = 0 if pl.muted else pl.volume
         self.vol.set_fraction(vol / 100)
-        self.vol.setToolTip(keys(f"Volumen {vol} %  ·  rueda del ratón o Ctrl+↑↓"))
+        arrows = " ".join(k for k in (self.shell.keys.text("louder"), self.shell.keys.text("quieter")) if k)
+        self.vol.setToolTip(f"Volumen {vol} %  ·  rueda del ratón" + (f" o {arrows}" if arrows else ""))
         self.b_vol.set_state(False, "mute" if vol == 0 else "volume-low" if vol < 45 else "volume")
-        self.b_eq.set_state(pl.cfg.eq_preset != eq.DEFAULT, tip=keys(f"Ecualizador: {pl.cfg.eq_preset} (Ctrl+E)"))
-        self.b_dj.set_state(pl.cfg.dj_mode, tip=keys("Modo DJ: fundidos, volumen igualado y radio infinita (Ctrl+D)"))
+        self.b_eq.set_state(pl.cfg.eq_preset != eq.DEFAULT, tip=tip(f"Ecualizador: {pl.cfg.eq_preset}", "eq"))
+        self.b_dj.set_state(pl.cfg.dj_mode, tip=tip("Modo DJ: fundidos, volumen igualado y radio infinita", "dj"))
         if self.eq_panel.isVisible():
             self.eq.sync()
         self._mark_playing()
@@ -994,7 +1023,7 @@ class MainWindow(QMainWindow):
         if path.is_dir():
             self.player.add_folder(str(path))
             return True
-        if path.is_file() and path.suffix.lower() in (".m3u", ".m3u8"):
+        if path.is_file() and path.suffix.lower() in (".m3u", ".m3u8", ".json"):
             self._import_playlist(str(path))
             return True
         if path.is_file() and path.suffix.lower() in AUDIO_EXTS:
@@ -1028,8 +1057,9 @@ class MainWindow(QMainWindow):
         self.collections.blockSignals(True)
         self.collections.clear()
 
-        def add(text: str, sub: str, art: tuple, data: tuple, tip: str = "") -> None:
+        def add(text: str, sub: str, art: tuple, data: tuple, tip: str = "", mark: str = "") -> None:
             it = QListWidgetItem(text)
+            it.setData(ROLE_MARK, mark)
             it.setData(Qt.ItemDataRole.UserRole, data)
             it.setData(ROLE_SUB, sub)
             it.setData(ROLE_ART, art)
@@ -1048,7 +1078,9 @@ class MainWindow(QMainWindow):
                        key=lambda p: (order.get(p.kind, 9), p.name.lower()))
         for p in items:
             add(p.name, self._kind_line(p), self._art(p), ("pl", p.id),
-                f"{self._kind_line(p)} · {len(p.tracks)} canciones")
+                f"{self._kind_line(p)} · {len(p.tracks)} canciones"
+                + ("" if not p.sync else " · Ha cambiado en Spotify" if p.sync.pending else " · Sincronizada con Spotify"),
+                "" if not p.sync else "news" if p.sync.pending or p.sync.gone else "sync")
         self.collections.blockSignals(False)
 
     @staticmethod
@@ -1083,6 +1115,11 @@ class MainWindow(QMainWindow):
             return PlayContext("Búsqueda", f"«{col.name}»", sel=("search",))
         return PlayContext("Álbum" if col.kind == "album" else "Playlist", col.name, col.owner,
                            col.thumb, col.tracks[:24], ("search",))
+
+    def _coll_mix(self) -> str | None:
+        """La playlist que se está viendo, si lo es: de ella salen las transiciones."""
+        kind, ident = self._coll_sel
+        return ident if kind == "pl" else None
 
     def _open_context(self, sel: tuple) -> None:
         if sel and sel[0] == "search":
@@ -1147,10 +1184,49 @@ class MainWindow(QMainWindow):
             p.sub.setText(_html(summary))
             self.c_hero.set_art([], "", "folder" if kind == "dir" else "note")
         self.c_dl.setVisible(is_pl)
+        self._sync_buttons(pl if is_pl else None)
         self.c_list.model_.numbered = is_pl
         self.c_list.empty_text = empty
         self.p_coll.fit()
         self._apply_filter(keep_scroll)
+
+    def _sync_buttons(self, p) -> None:  # noqa: ANN001
+        """Los botones que dependen de la playlist (o de los ajustes): transiciones y Spotify."""
+        mix = self.player.mixing
+        self.c_mix.setVisible(p is not None and self.player.cfg.custom_fades and len(p.tracks) > 1)
+        if p is not None:
+            mine = mix.pid == p.id
+            self.c_mix.set_state(bool(p.transitions) or mine, f"Mezclando {mix.done}/{mix.total}" if mine else "Transiciones")
+            busy = p.id in self.player.sync.busy
+            self.c_sync.set_state(p.sync is not None, "Comprobando…" if busy and p.sync and not p.sync.pending
+                                  else "Sincronizada" if p.sync else "Sincronizar")
+        self.c_sync.setVisible(p is not None and p.syncable)
+        self._fit_actions()
+        if self.banner.show_for(p):
+            self.p_coll.head.layout().activate()
+            self.p_coll.fit()
+
+    def _on_sync(self, pid: str) -> None:
+        self._refresh_collections()
+        self._on_mixing(pid)
+
+    def _on_mixing(self, pid: str | None = None) -> None:
+        sel = self._coll_sel
+        if sel[0] == "pl" and self.stack.currentIndex() == COLLECTION and pid in (None, sel[1]):
+            if (p := self.player.playlists.get(sel[1])) is not None:
+                self._sync_buttons(p)
+
+    def edit_transitions(self, pid: str | None, index: int = 0) -> None:
+        p = self.player.playlists.get(pid)
+        if p is None or len(p.tracks) < 2 or self.root.sheet is not None:
+            return
+        cur = self.player.queue.current
+        if not index and cur is not None and cur.mix == pid:  # lo que está sonando
+            from BeatShell.transitions import song_id
+
+            index = next((i for i, t in enumerate(p.tracks[:-1]) if song_id(t) == song_id(cur)), 0)
+        mixes.TransitionsSheet(self, pid, index).run()
+        self._load_collection()
 
     def _apply_filter(self, keep_scroll: bool = False) -> None:
         q = self.c_filter.text().strip().lower()
@@ -1173,7 +1249,7 @@ class MainWindow(QMainWindow):
 
     def _play_collection(self) -> None:
         if self.c_list.tracks:
-            self.player.play_list(self.c_list.tracks, 0, context=self._coll_context())
+            self.player.play_list(self.c_list.tracks, 0, context=self._coll_context(), mix=self._coll_mix())
 
     def _shuffle_collection(self) -> None:
         if not self.c_list.tracks:
@@ -1183,7 +1259,7 @@ class MainWindow(QMainWindow):
         if not self.player.queue.shuffle:
             self.player.toggle_shuffle()
         self.player.play_list(self.c_list.tracks, random.randrange(len(self.c_list.tracks)),
-                              context=self._coll_context())
+                              context=self._coll_context(), mix=self._coll_mix())
 
     def _download_collection(self) -> None:
         if self._coll_sel[0] == "pl" and (pl := self.player.playlists.get(self._coll_sel[1])):
@@ -1217,6 +1293,14 @@ class MainWindow(QMainWindow):
             m.addAction("Cambiar foto…", lambda: self._change_photo(ident))
             if (pl := self.player.playlists.get(ident)) is not None and pl.custom_thumb:
                 m.addAction("Quitar foto", lambda: self._remove_photo(ident))
+            if pl is not None:
+                if self.player.cfg.custom_fades and len(pl.tracks) > 1:
+                    m.addAction("Transiciones…", lambda: (self._select_collection((kind, ident)), self.edit_transitions(ident)))
+                if pl.syncable:
+                    m.addAction("Sincronizar con Spotify…", lambda: sync_sheet(self, ident))
+                m.addSeparator()
+                if pl.tracks:
+                    m.addAction("Compartir…", lambda: self.share_playlist(ident))
             m.addAction("Exportar .m3u8…", lambda: self._export_playlist(ident))
             m.addSeparator()
             m.addAction("Eliminar", lambda: self._delete_playlist(ident))
@@ -1319,14 +1403,98 @@ class MainWindow(QMainWindow):
             except OSError as exc:
                 self.toast.show_message(f"No se pudo exportar: {exc}", True)
 
+    def share_playlist(self, pid: str) -> None:
+        """La playlist con sus transiciones, en un archivo que abre cualquier BeatShell."""
+        p = self.player.playlists.get(pid)
+        if p is None or not p.tracks:
+            return
+        import json
+
+        from BeatShell.config import CACHE_DIR
+        from BeatShell.services import safe_name
+
+        doc = share(p.name, p.tracks, p.transitions, source_url=p.source_url, artist=p.artist,
+                    kind=p.kind if p.kind == ALBUM else None,
+                    thumb=p.thumb if str(p.thumb or "").startswith("http") else None)
+        n, m = len(p.tracks), len(doc["playlist"]["transitions"])
+        what = f"{n} canci{'ón' if n == 1 else 'ones'}" + (f" y {m} transici{'ón' if m == 1 else 'ones'}" if m else "")
+        name = safe_name(p.name, 60) + SHARE_EXT
+
+        def write(path: Path) -> bool:
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+                return True
+            except OSError as exc:
+                self.toast.show_message(f"No se pudo guardar: {exc}", True)
+                return False
+
+        def save() -> None:
+            s.finish(None)
+            path, _ = QFileDialog.getSaveFileName(self, "Compartir playlist", str(Path.home() / name),
+                                                  f"Playlist de BeatShell (*{SHARE_EXT})")
+            if path and write(Path(path)):
+                self.toast.show_message(f"Guardada en {Path(path).name}")
+
+        def copy() -> None:
+            s.finish(None)
+            path = CACHE_DIR / "shared" / name
+            if write(path):
+                md = QMimeData()
+                md.setUrls([QUrl.fromLocalFile(str(path))])
+                QApplication.clipboard().setMimeData(md)
+                self.toast.show_message("Archivo copiado: pégalo en un chat o en un correo")
+
+        s = Sheet(self, 460)
+        s.heading(f"Compartir «{p.name}»", f"{what} en un archivo. Quien lo reciba lo abre con BeatShell, en el ordenador "
+                                           "o en el móvil, y le queda igual. No lleva el audio: cada canción se busca allí.")
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 14, 0, 0)
+        row.setSpacing(10)
+        for text, fn, main in (("Guardar…", save, False), ("Copiar archivo", copy, True)):
+            b = QPushButton(text, objectName="primary" if main else "")
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(fn)
+            row.addWidget(b, 1)
+        s.v.addLayout(row)
+        s.run()
+
+    def _import_shared(self, path: str) -> None:
+        import json
+
+        try:
+            if Path(path).stat().st_size > 20_000_000:
+                raise ValueError("es demasiado grande")
+            doc = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+            if not is_shared(doc):
+                raise ValueError("no es una playlist compartida de BeatShell")
+            p, new = self.player.playlists.add_shared(read_shared(doc))
+        except (OSError, ValueError) as exc:
+            msg = "ese archivo no se entiende" if isinstance(exc, (json.JSONDecodeError, UnicodeDecodeError)) else str(exc)
+            self.toast.show_message(f"No se pudo importar: {msg}", True)
+            return
+        self._refresh_collections()
+        self._select_collection(("pl", p.id))
+        n = len(p.transitions)
+        if not new:
+            self.toast.show_message(f"«{p.name}» ya estaba en tu biblioteca")
+        elif n and not self.player.cfg.custom_fades:
+            self.toast.show_message(f"«{p.name}» importada. Trae {n} transiciones: para oírlas, activa «Transiciones "
+                                    "personalizadas» en Ajustes")
+        else:
+            self.toast.show_message(f"«{p.name}» importada: {len(p.tracks)} canciones" + (f" y {n} transiciones" if n else ""))
+
     def _import_playlist(self, path: str | None = None) -> None:
         if path and classify(path)[0] in ("spotify", "spotify_user"):
             self.submit(path) if classify(path)[0] == "spotify_user" else self._import_spotify(path)
             return
         if not path:
             path, _ = QFileDialog.getOpenFileName(self, "Importar playlist", str(Path.home()),
-                                                  "Playlists (*.m3u *.m3u8)")
+                                                  f"Playlists (*{SHARE_EXT} *.json *.m3u *.m3u8)")
         if not path:
+            return
+        if path.lower().endswith(".json"):
+            self._import_shared(path)
             return
         try:
             name, tracks, missing = import_m3u(path)
@@ -1420,11 +1588,12 @@ class MainWindow(QMainWindow):
         workers.run(spotify.user_playlists, uid, cfg.spotify_client_id, cfg.spotify_client_secret,
                     done=done, fail=lambda e: self._search_failed(str(e), seq))
 
-    def _import_profile(self, prof, refs: list) -> None:  # noqa: ANN001
+    def _import_profile(self, prof, refs: list, mode: str = "") -> None:  # noqa: ANN001
         """Añade a la biblioteca las playlists marcadas de un perfil."""
         from BeatShell.sources import spotify
 
         cfg = self.player.cfg
+        cfg.save()  # el modo de sincronización elegido, para la próxima
         self.toast.show_message("Leyendo las playlists…")
 
         def progress(i: int, n: int, name: str) -> None:
@@ -1435,7 +1604,7 @@ class MainWindow(QMainWindow):
                 self.toast.show_message("Spotify no ha dejado leerlas: están vacías o hay que esperar un minuto", True)
                 return
             store = self.player.playlists
-            store.import_collections(res.collections, folder=prof.name, folder_url=prof.url, folder_thumb=prof.thumb)
+            store.import_collections(res.collections, folder=prof.name, folder_url=prof.url, folder_thumb=prof.thumb, sync=mode)
             self._refresh_collections()
             first = store.by_url(res.collections[0].url)
             if first is not None:
@@ -1474,16 +1643,17 @@ class MainWindow(QMainWindow):
         if not tracks:
             return
         pl = self.player
+        mix = self._coll_mix() if lst is self.c_list else None
         m = GlassMenu(self)
         if lst is self.q_list:
             m.addAction("Reproducir", lambda: pl.jump(rows[0]))
         else:
-            m.addAction("Reproducir", lambda: pl.play_list(tracks, 0) if len(tracks) > 1
+            m.addAction("Reproducir", lambda: pl.play_list(tracks, 0, mix=mix) if len(tracks) > 1
                         else (self._play_search_row(rows[0]) if lst is self.s_list
-                              else pl.play_list(lst.tracks, rows[0])))
-        m.addAction("Reproducir a continuación", lambda: pl.enqueue(tracks, next_=True))
+                              else pl.play_list(lst.tracks, rows[0], context=self._coll_context(), mix=mix)))
+        m.addAction("Reproducir a continuación", lambda: pl.enqueue(tracks, next_=True, mix=mix))
         if lst is not self.q_list:
-            m.addAction("Añadir a la cola", lambda: pl.enqueue(tracks))
+            m.addAction("Añadir a la cola", lambda: pl.enqueue(tracks, mix=mix))
         m.addSeparator()
         sub = m.addMenu("Añadir a playlist")
         sub.addAction("Nueva playlist…", lambda: self._new_playlist(tracks))
@@ -1506,6 +1676,9 @@ class MainWindow(QMainWindow):
             m.addAction("Quitar de la cola", lambda: pl.remove_from_queue(rows))
         elif lst is self.c_list and self._coll_sel[0] == "pl":
             m.addSeparator()
+            row = next((i for i, t in enumerate(self._coll_tracks[:-1]) if t is tracks[0]), None)
+            if pl.cfg.custom_fades and len(tracks) == 1 and row is not None:
+                m.addAction("Transición a la siguiente…", lambda: self.edit_transitions(mix, row))
             m.addAction("Quitar de la playlist", lambda: self._remove_from_playlist(rows))
         m.exec(pos)
 

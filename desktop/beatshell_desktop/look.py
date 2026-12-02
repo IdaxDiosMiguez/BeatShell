@@ -56,8 +56,3 @@ def detect() -> Look:
 
 
 LOOK = detect()
-
-
-def keys(text: str) -> str:
-    """Los atajos como se escriben en cada sistema: «Ctrl+S» o «⌘S»."""
-    return text.replace("Ctrl+", "⌘") if LOOK.key == "mac" else text

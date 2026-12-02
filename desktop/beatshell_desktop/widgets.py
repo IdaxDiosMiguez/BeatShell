@@ -236,6 +236,7 @@ def paint_cover(p: QPainter, rect: QRectF, sources: list[Track], radius: float, 
 
 
 ROLE_SUB = Qt.ItemDataRole.UserRole + 1   # «Playlist · autor»
+ROLE_MARK = Qt.ItemDataRole.UserRole + 3  # sincronizada con Spotify: "" no | "sync" | "news" con cambios
 ROLE_ART = Qt.ItemDataRole.UserRole + 2   # (fuentes de portada, semilla, icono de mosaico, redonda)
 
 
@@ -283,7 +284,8 @@ class CollectionDelegate(QStyledItemDelegate):
         else:
             paint_cover(p, cover, sources, 12, seed, round_=round_)
         x = int(cover.right()) + 11
-        w = int(r.right()) - x - 6
+        mark = index.data(ROLE_MARK)
+        w = int(r.right()) - x - (30 if mark else 6)
         base = QFont(opt.font)
         name = QFont(base)
         name.setWeight(QFont.Weight.DemiBold)
@@ -301,6 +303,9 @@ class CollectionDelegate(QStyledItemDelegate):
         p.drawText(QRect(x, mid + 2, w, fm_s.height()),
                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
                    fm_s.elidedText(index.data(ROLE_SUB) or "", Qt.TextElideMode.ElideRight, w))
+        if mark:
+            p.drawPixmap(QPointF(r.right() - 24, r.center().y() - 7.5),
+                         icons.pixmap("sync", th.accent if mark == "news" else th.faint, 15))
         p.restore()
 
 
@@ -1025,6 +1030,167 @@ class Chip(QAbstractButton):
         p.setFont(self._font())
         p.setPen(QColor(color))
         p.drawText(r.adjusted(x, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter, self.text())
+
+
+class Pill(QAbstractButton):
+    """Botón con icono, del alto de los demás. `on` lo tiñe con el acento; `compact` lo deja en el icono."""
+
+    def __init__(self, theme: Theme, icon_name: str, text: str, tip: str = "") -> None:
+        super().__init__()
+        self.t, self._icon, self._on, self._compact, self._tip = theme, icon_name, False, False, tip
+        self.setFixedHeight(42)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.set_state(False, text)
+
+    def set_state(self, on: bool, text: str | None = None) -> None:
+        self._on = on
+        if text is not None:
+            self.setText(text)
+            self.setAccessibleName(text)
+        self._fit()
+
+    def set_compact(self, on: bool) -> None:
+        if on != self._compact:
+            self._compact = on
+            self._fit()
+
+    def full_width(self) -> int:
+        return QFontMetrics(self._font()).horizontalAdvance(self.text()) + 60
+
+    def _fit(self) -> None:
+        self.setToolTip(self._tip or (self.text() if self._compact else ""))
+        self.setFixedWidth(44 if self._compact else self.full_width())
+        self.update()
+
+    def _font(self) -> QFont:
+        f = QFont(self.font())
+        f.setPixelSize(14)
+        f.setWeight(QFont.Weight.DemiBold)
+        return f
+
+    def paintEvent(self, _e) -> None:  # noqa: ANN001, N802
+        t, p = self.t, QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        tint = QColor(t.accent)
+        tint.setAlphaF(0.26 if self.underMouse() else 0.18)
+        p.setPen(QPen(QColor(t.accent) if self.hasFocus() else t.hairline(), 1))
+        p.setBrush(tint if self._on else t.frost(1.9 if self.underMouse() else 1.0))
+        p.drawRoundedRect(r, LOOK.control(r.height()), LOOK.control(r.height()))
+        color = t.accent if self._on else t.text
+        x = (self.width() - 18) / 2 if self._compact else 17.0
+        p.drawPixmap(QPointF(x, (self.height() - 18) / 2), icons.pixmap(self._icon, color, 18))
+        if not self._compact:
+            p.setFont(self._font())
+            p.setPen(QColor(color))
+            p.drawText(r.adjusted(x + 25, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter, self.text())
+
+
+class Segments(QWidget):
+    """Varias opciones en una misma cápsula, con una elegida. La marca se desliza de una a otra."""
+
+    chosen = Signal(str)
+
+    def __init__(self, theme: Theme, items: list[tuple[str, str]], current: str, name: str = "", height: int = 36) -> None:
+        super().__init__()
+        self.t, self.items, self.current = theme, items, current
+        self._hover = -1
+        self._pos = float(max(0, self._index()))
+        self.setFixedHeight(height)
+        self.setMinimumWidth(self._natural() if len(items) < 5 else 0)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setAccessibleName(name)
+        self._anim = QVariantAnimation(self, duration=160, easingCurve=QEasingCurve.Type.OutCubic)
+        self._anim.valueChanged.connect(self._moved)
+
+    def _index(self) -> int:
+        return next((i for i, (k, _l) in enumerate(self.items) if k == self.current), -1)
+
+    def _font(self) -> QFont:
+        f = QFont(self.font())
+        f.setPixelSize(13)
+        f.setWeight(QFont.Weight.DemiBold)
+        return f
+
+    def _natural(self) -> int:
+        fm = QFontMetrics(self._font())
+        return len(self.items) * (max(fm.horizontalAdvance(x) for _k, x in self.items) + 30) + 6
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(self._natural(), self.height())
+
+    def _moved(self, v) -> None:  # noqa: ANN001
+        self._pos = float(v)
+        self.update()
+
+    def set_current(self, key: str) -> None:
+        if key == self.current:
+            return
+        self.current = key
+        i = max(0, self._index())
+        self._anim.stop()
+        if self.isVisible():
+            self._anim.setStartValue(self._pos)
+            self._anim.setEndValue(float(i))
+            self._anim.start()
+        else:
+            self._pos = float(i)
+        self.update()
+
+    def _choose(self, i: int) -> None:
+        if 0 <= i < len(self.items) and self.items[i][0] != self.current:
+            self.set_current(self.items[i][0])
+            self.chosen.emit(self.current)
+
+    def _cell(self) -> float:
+        return (self.width() - 6) / len(self.items)
+
+    def mousePressEvent(self, e) -> None:  # noqa: ANN001, N802
+        if e.button() == Qt.MouseButton.LeftButton:
+            self._choose(min(len(self.items) - 1, max(0, int((e.position().x() - 3) // self._cell()))))
+
+    def mouseMoveEvent(self, e) -> None:  # noqa: ANN001, N802
+        i = int((e.position().x() - 3) // self._cell())
+        if i != self._hover:
+            self._hover = i
+            self.update()
+
+    def leaveEvent(self, e) -> None:  # noqa: ANN001, N802
+        self._hover = -1
+        self.update()
+        super().leaveEvent(e)
+
+    def keyPressEvent(self, e) -> None:  # noqa: ANN001, N802
+        step = {Qt.Key.Key_Left: -1, Qt.Key.Key_Right: 1}.get(e.key())
+        if step and not e.modifiers() & ~Qt.KeyboardModifier.KeypadModifier:
+            self._choose(self._index() + step)
+        else:
+            super().keyPressEvent(e)
+
+    def paintEvent(self, _e) -> None:  # noqa: ANN001, N802
+        t, p = self.t, QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setPen(QPen(QColor(t.accent) if self.hasFocus() else t.hairline(), 1))
+        p.setBrush(t.frost())
+        p.drawRoundedRect(r, LOOK.control(r.height()), LOOK.control(r.height()))
+        w, inner = self._cell(), QRectF(3, 3, self.width() - 6, self.height() - 6)
+        if self._index() >= 0:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(t.accent))
+            rad = max(3.0, LOOK.control(r.height()) - 3)
+            p.drawRoundedRect(QRectF(3 + self._pos * w, 3, w, inner.height()), rad, rad)
+        p.setFont(self._font())
+        for i, (_k, text) in enumerate(self.items):
+            near = abs(i - self._pos) < 0.5 and self._index() >= 0
+            p.setPen(QColor(t.accent_text if near else t.text if i == self._hover else t.muted))
+            p.drawText(QRectF(3 + i * w, 3, w, inner.height()), Qt.AlignmentFlag.AlignCenter, text)
 
 
 # ====================================================================== aviso

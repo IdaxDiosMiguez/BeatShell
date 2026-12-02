@@ -182,6 +182,9 @@ def qss(t: Theme) -> str:
     arrow, k = _arrow(t.muted), LOOK
     frost, frost2, line = rgba(t.frost()), rgba(t.frost(1.9 if t.dark else 1.35)), rgba(t.hairline())
     menu = t.solid
+    tint, tint_line = QColor(t.accent), QColor(t.accent)
+    tint.setAlphaF(0.15)
+    tint_line.setAlphaF(0.35)
     menu_sel = _mix(t.solid, t.text, 0.09)
     return f"""
 * {{ outline: none; }}
@@ -267,6 +270,11 @@ QSpinBox::up-button, QSpinBox::down-button {{ width: 0; border: none; }}
 #helpTitle {{ font-size: 16px; font-weight: 700; padding-bottom: 4px; }}
 #helpStep {{ color: {t.accent}; font-size: 14px; font-weight: 800; }}
 #helpText {{ color: {t.muted}; font-size: 14px; }}
+
+#banner {{ background: {rgba(tint)}; border: 1px solid {rgba(tint_line)}; border-radius: {k.card_r:.0f}px; }}
+#bannerText {{ font-size: 14px; font-weight: 600; }}
+#mixAt {{ font-size: 13px; font-weight: 600; }}
+#setGroup {{ color: {t.accent}; font-size: 12px; font-weight: 700; padding: 14px 0 4px 0; }}
 
 /* ---------- hojas ---------- */
 #sheetTitle {{ font-size: 20px; font-weight: 800; }}

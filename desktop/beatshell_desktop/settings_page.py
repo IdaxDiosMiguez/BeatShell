@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -26,8 +27,9 @@ from BeatShell import eq
 from BeatShell.config import DATA_DIR
 
 from . import __version__, style, workers
-from .look import LOOK, keys
-from .widgets import Chip, PaletteCard, Switch
+from .look import LOOK
+from .shortcuts import GROUPS, NAMES, RESERVED, KeyButton, label
+from .widgets import Chip, PaletteCard, Switch, Toggle
 
 if TYPE_CHECKING:
     from .shell import Shell
@@ -54,6 +56,7 @@ class SettingsPage(QScrollArea):
         self._playback()
         self._downloads()
         self._spotify()
+        self._keyboard()
         self._about()
         self.v.addStretch(1)
 
@@ -85,7 +88,9 @@ class SettingsPage(QScrollArea):
         row.setSpacing(16)
         txt = QVBoxLayout()
         txt.setSpacing(2)
-        txt.addWidget(QLabel(label, objectName="setLabel"))
+        name = QLabel(label, objectName="setLabel")
+        name.setWordWrap(True)
+        txt.addWidget(name)
         if hint:
             h = QLabel(hint, objectName="setHint")
             h.setWordWrap(True)
@@ -124,16 +129,16 @@ class SettingsPage(QScrollArea):
         sh = self.shell
         lay = self._section("Color", "Cambia toda la ventana y también el icono de la app.")
         grid_w = QWidget()
-        grid = QHBoxLayout(grid_w)
+        self.grid = grid = QGridLayout(grid_w)
         grid.setContentsMargins(0, 8, 0, 10)
         grid.setSpacing(4)
+        grid.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self.cards: list[PaletteCard] = []
         for key, (name, _d, _l) in style.PALETTES.items():
             card = PaletteCard(key, name, self.t)
             card.clicked.connect(lambda _=False, k=key: sh.set_theme(palette=k))
-            grid.addWidget(card)
+            grid.addWidget(card, 0, len(self.cards))
             self.cards.append(card)
-        grid.addStretch(1)
         lay.addWidget(grid_w)
 
         modes = QWidget()
@@ -174,14 +179,13 @@ class SettingsPage(QScrollArea):
         self._row(lay, "Modo gaming", game,
                   "Para jugar con música: cierra la ventana del todo, cede el procesador a tu juego, despierta el "
                   "equipo lo mínimo y deja las descargas para después. La música y sus ajustes siguen igual. "
-                  "Vuelves desde el icono de la " + ("barra de menús" if sys.platform == "darwin" else "bandeja")
-                  + keys(". Atajo: Ctrl+G."))
+                  "Vuelves desde el icono de la " + ("barra de menús." if sys.platform == "darwin" else "bandeja."))
         go = QPushButton("Activar")
         go.setCursor(Qt.CursorShape.PointingHandCursor)
         go.clicked.connect(sh.go_background)
         self._row(lay, "Segundo plano", go,
                   "También cierra la ventana y gasta muy poco, pero las descargas siguen. Para trabajar con música "
-                  + keys("de fondo. Atajo: Ctrl+B."))
+                  "de fondo.")
         self._row(lay, "Bajo consumo con la ventana abierta",
                   self._switch(sh.settings.low_power, lambda on: sh.set_effects(low_power=on)),
                   "Sin cristal ni animaciones y con el motor de audio en modo económico. Va bien con batería o en "
@@ -224,6 +228,14 @@ class SettingsPage(QScrollArea):
         fade.setValue(int(round(self.cfg.dj_crossfade)))
         fade.valueChanged.connect(self._set_fade)
         self._row(lay, "Duración del fundido", fade, "Segundos que se solapan dos canciones en modo DJ.")
+        self.fades_switch = self._switch(self.cfg.custom_fades, self._set_custom_fades)
+        self._row(lay, "Transiciones personalizadas", self.fades_switch,
+                  "Pone el botón «Transiciones» en tus playlists: cómo se mezcla cada canción con la siguiente, como un DJ. "
+                  "Se guardan con la playlist, se comparten con ella y suenan aunque el modo DJ esté apagado.")
+
+    def _set_custom_fades(self, on: bool) -> None:
+        self.cfg.custom_fades = on
+        self._save_cfg()
 
     def _set_fade(self, v: int) -> None:
         self.cfg.dj_crossfade = float(v)
@@ -296,6 +308,83 @@ class SettingsPage(QScrollArea):
             setattr(self.cfg, key, value.strip())
             self._save_cfg()
 
+    # ------------------------------------------------------------ atajos
+    def _keyboard(self) -> None:
+        lay = self._section("Atajos de teclado", "Pulsa en una tecla y luego la combinación nueva. Esc la deja como estaba y "
+                            + ("⌫" if LOOK.key == "mac" else "Retroceso") + " la quita. Las teclas multimedia funcionan siempre.")
+        self.key_rows: dict[str, QHBoxLayout] = {}
+        for group, items in GROUPS:
+            lay.addWidget(QLabel(group, objectName="setGroup"))
+            for n, (i, name, _keys) in enumerate(items):
+                if n:
+                    lay.addWidget(QFrame(objectName="setRowSep"))
+                w = QWidget()
+                row = QHBoxLayout(w)
+                row.setContentsMargins(0, 5, 0, 5)
+                row.setSpacing(7)
+                row.addWidget(QLabel(name, objectName="setLabel"), 1)
+                keys = QHBoxLayout()
+                keys.setSpacing(7)
+                row.addLayout(keys)
+                self.key_rows[i] = keys
+                lay.addWidget(w)
+        foot = QHBoxLayout()
+        foot.setContentsMargins(0, 12, 0, 10)
+        foot.addStretch(1)
+        self.keys_reset = QPushButton("Restablecer todos")
+        self.keys_reset.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.keys_reset.clicked.connect(lambda: self._keys_changed(self.shell.keys.reset()))
+        foot.addWidget(self.keys_reset)
+        lay.addLayout(foot)
+        self._show_keys()
+
+    def _show_keys(self) -> None:
+        sc = self.shell.keys
+        for i, row in self.key_rows.items():
+            old = [row.takeAt(0).widget() for _ in range(row.count())]
+            undo = Toggle(self.t, "undo", "Volver al de fábrica", 32, 32, 16)
+            undo.clicked.connect(lambda _=False, i=i: self._keys_changed(sc.reset(i)))
+            policy = undo.sizePolicy()
+            policy.setRetainSizeWhenHidden(True)
+            undo.setSizePolicy(policy)
+            row.addWidget(undo)  # antes de enseñarlo: si no, saldría un momento en una ventana suya
+            undo.setVisible(not sc.is_default(i))
+            for n, seq in enumerate(sc.keys(i) or [""]):
+                b = KeyButton(self.t, seq, NAMES[i])
+                b.recording.connect(self._recording)
+                b.recorded.connect(lambda new, i=i, n=n: self._record(i, n, new))
+                row.addWidget(b)
+            if any(w.hasFocus() for w in old):  # el teclado sigue donde estaba, en el botón nuevo
+                b.show()
+                b.setFocus()
+            for w in old:
+                w.hide()
+                w.deleteLater()
+        self.keys_reset.setEnabled(bool(sc.changed))
+
+    def _recording(self, on: bool) -> None:
+        """Mientras se elige una combinación, las de ahora no hacen nada."""
+        if self.shell.win is not None:
+            self.shell.win.bind_keys(not on)
+
+    def _record(self, i: str, n: int, seq: str) -> None:
+        sc = self.shell.keys
+        if seq in RESERVED:
+            self.shell.toast(f"{label(seq)} ya tiene otro uso en tu sistema: elige otra", True)
+            return
+        keys = sc.keys(i) or [""]
+        keys[n] = seq
+        self._keys_changed(sc.set(i, keys))
+
+    def _keys_changed(self, robbed: list[str]) -> None:
+        self.shell.settings.save()
+        if self.shell.win is not None:
+            self.shell.win.bind_keys()
+        if robbed:
+            names = " y ".join(f"«{NAMES[o]}»" for o in robbed)
+            self.shell.toast(f"{names} se {'queda' if len(robbed) == 1 else 'quedan'} sin ese atajo: ahora hace otra cosa")
+        QTimer.singleShot(0, self._show_keys)  # no desde dentro del botón que se va a borrar
+
     def _about(self) -> None:
         lay = self._section("BeatShell")
         data = QPushButton("Abrir carpeta de datos")
@@ -309,6 +398,14 @@ class SettingsPage(QScrollArea):
         self._row(lay, "Biblioteca", rescan, "Busca canciones nuevas en tus carpetas de música.")
 
     # ------------------------------------------------------------ visibilidad
+    def resizeEvent(self, e) -> None:  # noqa: ANN001, N802
+        """Los colores, en una fila o en las que hagan falta."""
+        room = min(860, self.viewport().width() - 64) - 40
+        cols = max(1, (room + 4) // (self.cards[0].width() + 4))
+        for i, card in enumerate(self.cards):
+            self.grid.addWidget(card, i // cols, i % cols)
+        super().resizeEvent(e)
+
     def showEvent(self, e) -> None:  # noqa: ANN001, N802
         super().showEvent(e)
         self.dj_switch.blockSignals(True)

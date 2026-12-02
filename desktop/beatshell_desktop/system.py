@@ -78,50 +78,45 @@ def inset_window_buttons(win: QWidget) -> None:
         pass
 
 
-def menu_bar(win: "MainWindow", binds: dict) -> list[str]:
-    """macOS: los comandos de la app en la barra de menús de arriba. Devuelve los atajos que se queda.
-
-    `binds` es {atajo: función}. Los de las flechas no se ponen aquí: en el buscador son para el texto."""
+def menu_bar(win: "MainWindow", commands: dict) -> dict:
+    """macOS: los comandos de la app en la barra de menús de arriba. Devuelve {atajo: su `QAction`} (los pone la ventana)."""
     if not (MAC and _native()):
-        return []
+        return {}
     from PySide6.QtGui import QAction, QKeySequence
 
-    used: list[str] = []
-    pl = win.player
+    made: dict = {}
     menus = {
-        "Archivo": [("Nueva playlist…", "Ctrl+N"), ("Añadir carpeta de música…", "Ctrl+O"),
-                    ("Importar de Spotify…", win._import_spotify_dialog), None, ("Cerrar ventana", "Ctrl+W")],
-        "Visualización": [("Buscar", "Ctrl+1"), ("Cola", "Ctrl+2"), ("Todas las canciones", "Ctrl+3"),
-                          ("Descargas", "Ctrl+4"), None, ("Ir al buscador", "Ctrl+F"), ("Ecualizador", "Ctrl+E")],
-        "Reproducción": [("Reproducir o pausar", pl.toggle_pause), ("Siguiente", pl.next), ("Anterior", pl.prev), None,
-                         ("Aleatorio", "Ctrl+S"), ("Repetir", "Ctrl+R"), ("Modo DJ", "Ctrl+D"), None,
-                         ("Modo gaming", "Ctrl+G"), ("Segundo plano", "Ctrl+B")],
+        "Archivo": [("Nueva playlist…", "new"), ("Añadir carpeta de música…", "folder"),
+                    ("Importar de Spotify…", win._import_spotify_dialog), ("Importar playlist…", win._import_playlist), None,
+                    ("Cerrar ventana", win.close)],
+        "Visualización": [("Sonando", "home"), ("Buscar", "search"), ("Cola", "queue"), ("Todas las canciones", "songs"),
+                          ("Descargas", "downloads"), None, ("Ir al buscador", "find"), ("Ecualizador", "eq")],
+        "Reproducción": [("Reproducir o pausar", "play"), ("Siguiente", "next"), ("Anterior", "prev"), None,
+                         ("Aleatorio", "shuffle"), ("Repetir", "repeat"), ("Modo DJ", "dj"), None,
+                         ("Modo gaming", "gaming"), ("Segundo plano", "background")],
     }
-    binds = {**binds, "Ctrl+W": win.close}
     bar = win.menuBar()
+
+    def add(menu, text: str, what, role=None) -> None:  # noqa: ANN001
+        action = QAction(text, win)
+        if role is not None:
+            action.setMenuRole(role)
+        if isinstance(what, str):
+            made[what] = action
+            what = commands[what]
+        elif text == "Cerrar ventana":
+            action.setShortcut(QKeySequence("Ctrl+W"))
+        action.triggered.connect(lambda _=False, fn=what: fn())
+        menu.addAction(action)
+
     for title, items in menus.items():
         menu = bar.addMenu(title)
         for item in items:
-            if item is None:
-                menu.addSeparator()
-                continue
-            text, what = item
-            action = QAction(text, win)
-            if isinstance(what, str):
-                action.setShortcut(QKeySequence(what))
-                used.append(what)
-                what = binds[what]
-            action.triggered.connect(lambda _=False, fn=what: fn())
-            menu.addAction(action)
-    for text, seq, role in (("Ajustes…", "Ctrl+,", QAction.MenuRole.PreferencesRole),
-                            ("Salir de BeatShell", "Ctrl+Q", QAction.MenuRole.QuitRole)):
-        action = QAction(text, win)
-        action.setMenuRole(role)
-        action.setShortcut(QKeySequence(seq))
-        action.triggered.connect(lambda _=False, fn=binds[seq]: fn())
-        bar.actions()[0].menu().addAction(action)  # el sistema lo lleva al menú «BeatShell»
-        used.append(seq)
-    return [k for k in used if k != "Ctrl+W"]
+            menu.addSeparator() if item is None else add(menu, *item)
+    first = bar.actions()[0].menu()  # el sistema se los lleva al menú «BeatShell»
+    add(first, "Ajustes…", "settings", QAction.MenuRole.PreferencesRole)
+    add(first, "Salir de BeatShell", "quit", QAction.MenuRole.QuitRole)
+    return made
 
 
 def paint_titlebar(win: QWidget, dark: bool, bg: str, text: str) -> None:
