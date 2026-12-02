@@ -326,8 +326,42 @@ class UiTest {
         waitText("Ya está en tu biblioteca")
         rule.onNode(hasSetTextAction()).performTextReplacement("noexisteesteusuario99881")
         rule.onNode(hasSetTextAction()).performImeAction()
-        rule.waitUntil("nadie", 60_000) { rule.onAllNodesWithText("No te encuentro").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil("nadie", 60_000) { rule.onAllNodesWithText("Búscate en Spotify").fetchSemanticsNodes().isNotEmpty() }
         button("Pegar enlace").assertIsDisplayed()
+    }
+
+    @Test fun volver_de_spotify_con_el_enlace_copiado_abre_el_perfil() {
+        val clips = appContext.getSystemService(android.content.ClipboardManager::class.java)
+        fun copy(text: String) = rule.runOnUiThread { clips.setPrimaryClip(android.content.ClipData.newPlainText("", text)) }
+        fun leaveAndBack() = rule.activityRule.scenario.run {
+            moveToState(androidx.lifecycle.Lifecycle.State.STARTED); moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        }
+        val link = "https://open.spotify.com/user/spotifyespa%C3%B1a?si=abc"
+        copy(link)  // de antes de buscar: no se toca
+        // Spotify no se llega a abrir: solo se mira qué se le pide.
+        val monitor = android.app.Instrumentation.ActivityMonitor(android.content.IntentFilter(Intent.ACTION_VIEW).apply {
+            addDataScheme("spotify"); addDataScheme("https")
+        }, android.app.Instrumentation.ActivityResult(0, null), true)
+        val ins = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        ins.addMonitor(monitor)
+        try {
+            button("Perfil de Spotify").performClick()
+            rule.onNode(hasSetTextAction()).performTextInput("noexiste99881 xq")
+            rule.onNode(hasSetTextAction()).performImeAction()
+            rule.waitUntil("nadie", 60_000) { rule.onAllNodesWithText("Búscate en Spotify").fetchSemanticsNodes().isNotEmpty() }
+            button("Buscar en Spotify").performClick()
+            rule.waitForIdle()
+            assertEquals(1, monitor.hits)
+            leaveAndBack()
+            button("Buscar en Spotify").assertIsDisplayed()
+            copy("Mírame en Spotify $link")
+            leaveAndBack()
+            rule.waitUntil("perfil", 60_000) { rule.onAllNodesWithText("Elige las playlists", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            assertTrue("spotifyespaña" in lib.spotifyProfiles)
+        } finally {
+            ins.removeMonitor(monitor)
+            lib.forgetSpotifyProfiles()
+        }
     }
 
     @Test fun borrar_el_texto_del_buscador() {

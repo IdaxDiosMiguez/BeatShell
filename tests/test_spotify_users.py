@@ -24,14 +24,14 @@ class Guesses(unittest.TestCase):
 
 
 class Find(unittest.TestCase):
-    def find(self, name, pages):
+    def find(self, name, pages, known=None):
         def page(uid):
             r = pages.get(uid, NotFound("404"))
             if isinstance(r, Exception):
                 raise r
             return r
         with mock.patch.object(spotify, "_profile_page", side_effect=page):
-            return [p.id for p in find_users(name)]
+            return [p.id for p in find_users(name, known)]
 
     def test_order(self):
         def prof(uid, name, n):
@@ -42,6 +42,20 @@ class Find(unittest.TestCase):
 
     def test_typing_the_username_works_whatever_the_visible_name(self):
         self.assertEqual(self.find("@lola99", {"lola99": Profile(id="lola99", name="Otra Persona")}), ["lola99"])
+
+    def test_random_ids_are_found_once_known(self):
+        uid = "x7k2p9q4m1z8"
+        pages = {uid: Profile(id=uid, name="lolamar_", playlists=[("playlist:1", "x")]),
+                 "lolamar_": Profile(id="lolamar_", name="lolamar_", playlists=[("playlist:2", "y")])}
+        self.assertEqual(self.find("lolamar_", pages), ["lolamar_"])
+        known = {uid: "lolamar_", "otro": "Pepe"}
+        self.assertEqual(self.find("lolamar_", pages, known), [uid, "lolamar_"])
+        self.assertEqual(self.find("@LolaMr_", pages, known), [uid])  # con una errata también
+        self.assertEqual(self.find("lo", pages, known), [])
+
+    def test_search_link(self):
+        self.assertEqual(spotify.search_link(" @Lola  Marín/x"), "https://open.spotify.com/search/Lola%20Mar%C3%ADn%2Fx/users")
+        self.assertEqual(spotify.search_link("lolamar_", app=True), "spotify:search:lolamar_")
 
     def test_nobody(self):
         self.assertEqual(self.find("Nadie Conocido", {}), [])

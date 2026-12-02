@@ -311,12 +311,14 @@ def _profile(prof: Any) -> dict:
 
 
 @_network
-def find_users(name: str) -> str:
-    """Nombre visible → los perfiles que encajan, con foto y playlists, para reconocer el propio."""
+def find_users(name: str, known_json: str = "{}") -> str:
+    """Nombre visible → los perfiles que encajan, con foto y playlists, para reconocer el propio.
+
+    `known_json` son los que ya se abrieron por su enlace: {id: nombre}."""
     _install_stubs()
     from BeatShell.sources import spotify
 
-    return json.dumps([_profile(p) for p in spotify.find_users(name)])
+    return json.dumps([_profile(p) for p in spotify.find_users(name, json.loads(known_json))])
 
 
 @_network
