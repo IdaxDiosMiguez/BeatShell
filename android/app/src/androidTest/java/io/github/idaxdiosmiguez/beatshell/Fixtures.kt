@@ -1,14 +1,21 @@
 package io.github.idaxdiosmiguez.beatshell
 
+import android.Manifest
 import android.content.Context
+import android.os.Build
 import android.os.SystemClock
 import androidx.media3.common.Player
+import androidx.test.ext.junit.rules.ActivityScenarioRule
+import androidx.test.rule.GrantPermissionRule
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.idaxdiosmiguez.beatshell.core.LOCAL
 import io.github.idaxdiosmiguez.beatshell.core.Library
 import io.github.idaxdiosmiguez.beatshell.core.Track
 import io.github.idaxdiosmiguez.beatshell.download.Downloads
+import io.github.idaxdiosmiguez.beatshell.ui.AppActivity
+import io.github.idaxdiosmiguez.beatshell.ui.AppPalette
 import io.github.idaxdiosmiguez.beatshell.ui.PlayerController
+import org.junit.Rule
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -54,6 +61,8 @@ fun cleanLibrary() {
     lib.playlists.value.forEach { lib.delete(it.id) }
     lib.setReduceGlass(false)
     lib.fastStart = true
+    lib.setPalette(AppPalette.DEFAULT.id)
+    AppPalette.apply(appContext, AppPalette.DEFAULT)
     Downloads.jobs.value.forEach { Downloads.cancel(it.id) }
 }
 
@@ -70,4 +79,11 @@ fun resetPlayer() {
     }
     waitUntil("limpio") { p.state.value.queue.isEmpty() && !p.state.value.shuffle }
     onMain { p.release() }
+}
+
+/** Con la app abierta: desde Android 15 el sistema no da el audio a una app que no se ve. */
+open class AppOnScreen {
+    @get:Rule(order = 0) val notifications: GrantPermissionRule =
+        if (Build.VERSION.SDK_INT >= 33) GrantPermissionRule.grant(Manifest.permission.POST_NOTIFICATIONS) else GrantPermissionRule.grant()
+    @get:Rule(order = 1) val activity = ActivityScenarioRule(AppActivity::class.java)
 }

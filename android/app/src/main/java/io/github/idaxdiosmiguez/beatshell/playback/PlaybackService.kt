@@ -37,7 +37,7 @@ import io.github.idaxdiosmiguez.beatshell.core.Library
 import io.github.idaxdiosmiguez.beatshell.core.Py
 import io.github.idaxdiosmiguez.beatshell.core.Session
 import io.github.idaxdiosmiguez.beatshell.core.Track
-import io.github.idaxdiosmiguez.beatshell.ui.MainActivity
+import io.github.idaxdiosmiguez.beatshell.ui.AppActivity
 import java.io.FileNotFoundException
 
 /**
@@ -99,7 +99,7 @@ class PlaybackService : MediaSessionService() {
 
         val open = PendingIntent.getActivity(
             this, 0,
-            Intent(this, MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_PLAYER)
+            Intent(this, AppActivity::class.java).setAction(AppActivity.ACTION_OPEN_PLAYER)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )

@@ -31,7 +31,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
 import io.github.idaxdiosmiguez.beatshell.core.Library
 import io.github.idaxdiosmiguez.beatshell.core.Track
-import io.github.idaxdiosmiguez.beatshell.ui.MainActivity
+import io.github.idaxdiosmiguez.beatshell.ui.AppActivity
+import io.github.idaxdiosmiguez.beatshell.ui.AppPalette
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -45,7 +46,7 @@ class UiTest {
     @get:Rule(order = 0) val permissions: GrantPermissionRule =
         if (Build.VERSION.SDK_INT >= 33) GrantPermissionRule.grant(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_MEDIA_AUDIO)
         else GrantPermissionRule.grant(Manifest.permission.READ_EXTERNAL_STORAGE)
-    @get:Rule(order = 1) val rule = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 1) val rule = createAndroidComposeRule<AppActivity>()
 
     private val lib get() = Library.get(appContext)
     private fun tab(name: String) = rule.onNode(hasText(name) and androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Selected))
@@ -221,6 +222,29 @@ class UiTest {
         button("Importar playlists.json").assertIsDisplayed()
     }
 
+    @Test fun el_icono_cambia_de_color_al_salir_de_la_app() {
+        fun launcherIcons() = appContext.packageManager.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(appContext.packageName), 0).map { it.activityInfo.name.substringAfterLast('.') }
+        assertEquals(listOf("MainActivity"), launcherIcons())
+        tab("Biblioteca").performClick()
+        button("Ajustes").performClick()
+        fun option(p: String) = rule.onNode(hasText(p) and hasClickAction())
+        option("Game Boy").performScrollTo().assertIsSelected()
+        option("Sunset").performScrollTo().performClick().assertIsSelected()
+        assertEquals(listOf("MainActivity"), launcherIcons())  // con la app delante no se toca
+        rule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        waitUntil("icono nuevo") { launcherIcons() == listOf("IconSunset") }
+        // Siempre hay exactamente uno, sea cual sea la paleta.
+        for (p in AppPalette.entries) {
+            AppPalette.apply(appContext, p)
+            assertEquals(p, AppPalette.shown(appContext))
+            assertEquals(1, launcherIcons().size)
+            assertEquals(false, AppPalette.apply(appContext, p))
+        }
+        AppPalette.apply(appContext, AppPalette.DEFAULT)
+        rule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+    }
+
     @Test fun importar_de_spotify_rechaza_otros_enlaces() {
         tab("Biblioteca").performClick()
         button("Importar de Spotify").performClick()
@@ -231,7 +255,7 @@ class UiTest {
 
     @Test fun compartir_un_enlace_que_no_vale_lo_explica() {
         val launch = rule.activity.intent
-        rule.activity.startActivity(Intent(rule.activity, MainActivity::class.java).setAction(Intent.ACTION_SEND)
+        rule.activity.startActivity(Intent(rule.activity, AppActivity::class.java).setAction(Intent.ACTION_SEND)
             .setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Mira https://example.com/x"))
         rule.waitUntil("error", 40_000) { rule.onAllNodesWithText("no es de YouTube ni de Spotify", substring = true).fetchSemanticsNodes().isNotEmpty() }
         back()  // atrás limpia la búsqueda en vez de cerrar la app

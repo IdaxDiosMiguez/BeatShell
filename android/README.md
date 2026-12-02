@@ -10,6 +10,9 @@ la portada de lo que suena dando color al fondo. Modo claro/oscuro automático s
 refracción necesita Android 13 y el desenfoque Android 12; en versiones anteriores, o con *Ajustes →
 Reducir transparencia*, las superficies son opacas.
 
+*Ajustes → Color de la app* cambia toda la interfaz y el icono entre seis paletas: Game Boy (la de por
+defecto), Neón, Sunset, Ice, Mono y Claro. El icono de la pantalla de inicio se actualiza al salir de la app.
+
 ## Instalar el APK
 
 1. Descarga `BeatShell.apk`:
@@ -127,6 +130,10 @@ release con el APK.
   `desktop/beatshell_desktop/style.py`). El cristal está en `ui/Glass.kt`, sobre
   [Backdrop](https://github.com/Kyant0/AndroidLiquidGlass); los menús y diálogos, en `ui/Overlay.kt`,
   van dentro de la propia ventana para poder refractar lo que tienen detrás.
+- **Paletas e icono**: los colores están en `ui/Theme.kt` y el icono, en `ui/AppPalette.kt`. El dibujo es una
+  rejilla de texto en `tools/make_icons.py`, que genera los recursos (`python3 android/tools/make_icons.py`).
+  Cada paleta es un `activity-alias` del manifiesto; el primero conserva el nombre de la actividad antigua
+  (`.ui.MainActivity`) para no perder los accesos directos al actualizar.
 - **Audio**: [Media3](https://developer.android.com/media/media3) — ExoPlayer dentro de un
   `MediaSessionService` en primer plano de tipo `mediaPlayback`. Media3 gestiona la notificación,
   la pantalla de bloqueo, los botones multimedia y el *audio focus*; además se pausa al desconectar

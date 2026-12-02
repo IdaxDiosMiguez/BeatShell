@@ -76,22 +76,6 @@ val LocalScreenPadding = compositionLocalOf { PaddingValues() }
 /** ¿Está descargada esta canción? (para el icono de las listas) */
 val LocalIsDownloaded = compositionLocalOf<(Track) -> Boolean> { { false } }
 
-/** El logo ▚: bloque rosa arriba a la izquierda y cian abajo a la derecha. */
-@Composable
-fun LogoMark(modifier: Modifier = Modifier, background: Boolean = true) {
-    Canvas(modifier) {
-        val s = size.minDimension
-        val o = Offset((size.width - s) / 2, (size.height - s) / 2)
-        if (background) drawRect(Brush.verticalGradient(listOf(Color(0xFF1C1630), Color(0xFF0C0A14))))
-        val cell = s * 0.3f
-        val gap = s * 0.02f
-        val c = o + Offset(s / 2, s / 2)
-        val r = CornerRadius(cell * 0.12f)
-        drawRoundRect(Color(0xFFFF4FD8), c - Offset(gap / 2 + cell, gap / 2 + cell), Size(cell, cell), r)
-        drawRoundRect(Cyan, c + Offset(gap / 2, gap / 2), Size(cell, cell), r)
-    }
-}
-
 /** Portada con el logo de respaldo mientras carga o si no hay. */
 @Composable
 fun Cover(url: String?, modifier: Modifier, radius: Dp = 12.dp, fallbackUrl: String? = null) {
@@ -161,7 +145,7 @@ fun TrackRow(
             Cover(track.cover, Modifier.fillMaxSize(), radius = 12.dp)
             if (current) {
                 Box(Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).background(Color(0x99000000)),
-                    contentAlignment = Alignment.Center) { EqBars(playing, color = DarkColors.accent) }
+                    contentAlignment = Alignment.Center) { EqBars(playing, color = c.onCover) }
             }
         }
         Spacer(Modifier.width(13.dp))

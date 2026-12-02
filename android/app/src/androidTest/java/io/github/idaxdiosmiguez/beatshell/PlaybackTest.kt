@@ -22,7 +22,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /** El servicio de reproducción de verdad, manejado como lo hace la interfaz. Sin red. */
 @RunWith(AndroidJUnit4::class)
-class PlaybackTest {
+class PlaybackTest : AppOnScreen() {
     private lateinit var player: PlayerController
     private val scope = CoroutineScope(Dispatchers.Default)
     private val messages = CopyOnWriteArrayList<String>()

@@ -205,28 +205,33 @@ fun PillButton(
 // ====================================================================== fondo
 /**
  * Fondo de la app: la portada de lo que suena, muy desenfocada, que es lo que da color al cristal.
- * Sin nada sonando, dos luces con los colores del logo.
+ * Sin nada sonando, las luces de la paleta.
  */
 @Composable
 fun Ambient(cover: String?, modifier: Modifier = Modifier, vivid: Boolean = false) {
     val c = LocalBs.current
     Box(modifier.fillMaxSize().background(c.bg)) {
-        Canvas(Modifier.fillMaxSize()) {
-            val a = if (c.dark) 0.34f else 0.22f
-            val r = size.maxDimension * 0.55f
-            fun light(color: Color, at: Offset) =
-                drawCircle(Brush.radialGradient(listOf(color.copy(alpha = a), Color.Transparent), at, r), r, at)
-            light(c.accent, Offset(size.width * 0.1f, size.height * 0.08f))
-            light(Cyan, Offset(size.width * 0.95f, size.height * 0.62f))
-            light(Color(0xFF7A5CFF), Offset(size.width * 0.15f, size.height * 0.98f))
-        }
+        Lights(c, if (c.dark) 0.34f else 0.3f)
         Crossfade(cover, animationSpec = tween(900), label = "ambient") { url ->
-            if (url != null) BlurredCover(url, Modifier.fillMaxSize(), alpha = if (vivid) 0.95f else 0.75f)
+            if (url != null) BlurredCover(url, Modifier.fillMaxSize(), alpha = if (vivid) 0.9f else 0.62f)
         }
+        // Sobre la portada, otra vez las luces: la paleta elegida se nota también con música puesta.
+        if (cover != null) Lights(c, if (vivid) 0.14f else 0.2f)
         // Velo para que el texto se lea sobre cualquier portada.
         val veil = if (c.dark) (if (vivid) 0.26f to 0.62f else 0.42f to 0.70f) else (if (vivid) 0.42f to 0.66f else 0.55f to 0.74f)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
             listOf(c.bg.copy(alpha = veil.first), c.bg.copy(alpha = veil.second)))))
+    }
+}
+
+@Composable
+private fun Lights(c: BsColors, alpha: Float) {
+    Canvas(Modifier.fillMaxSize()) {
+        val r = size.maxDimension * 0.55f
+        val spots = listOf(Offset(size.width * 0.1f, size.height * 0.08f), Offset(size.width * 0.95f, size.height * 0.62f), Offset(size.width * 0.15f, size.height * 0.98f))
+        c.lights.zip(spots).forEach { (color, at) ->
+            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = alpha), Color.Transparent), at, r), r, at)
+        }
     }
 }
 

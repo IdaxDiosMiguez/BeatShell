@@ -7,8 +7,10 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -118,18 +120,52 @@ enum class Tab(val label: String, val icon: ImageVector) {
     QUEUE("Cola", Icons.AutoMirrored.Rounded.QueueMusic),
 }
 
-class MainActivity : ComponentActivity() {
+class AppActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
     private val pendingIntent = MutableStateFlow<Intent?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         if (savedInstanceState == null) pendingIntent.value = intent
         setContent {
             val reduce by vm.library.reduceGlass.collectAsState()
-            BeatShellTheme(reduceGlass = reduce) { App(vm, pendingIntent) }
+            val palette by vm.library.palette.collectAsState()
+            BeatShellTheme(AppPalette.of(palette), reduce) {
+                // Los iconos de la barra de estado van con la paleta, no con el sistema («Claro» es clara siempre).
+                val dark = LocalBs.current.dark
+                LaunchedEffect(dark) {
+                    val style = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark }
+                    enableEdgeToEdge(style, style)
+                    if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+                }
+                App(vm, pendingIntent)
+            }
+        }
+    }
+
+    /** Se ha abierto otra pantalla desde aquí (selector de fotos, de archivos, ajustes del sistema). */
+    private var inOtherScreen = false
+
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        inOtherScreen = true
+        super.startActivityForResult(intent, requestCode, options)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        inOtherScreen = false
+    }
+
+    /**
+     * El icono elegido en Ajustes se pone al salir: cambiarlo con la app delante la cierra, porque
+     * Android descarta la tarea del icono que desaparece. La música sigue: va en su servicio.
+     */
+    override fun onStop() {
+        super.onStop()
+        val screenOn = getSystemService(PowerManager::class.java).isInteractive
+        if (!isChangingConfigurations && !inOtherScreen && screenOn) {
+            AppPalette.apply(this, AppPalette.of(vm.library.palette.value))
         }
     }
 
@@ -249,8 +285,8 @@ fun App(vm: MainViewModel, intents: MutableStateFlow<Intent?>) {
         val intent = pending ?: return@LaunchedEffect
         intents.value = null
         when (intent.action) {
-            MainActivity.ACTION_OPEN_PLAYER -> { overlay.dismiss(); expanded = true }
-            MainActivity.ACTION_OPEN_DOWNLOADS -> { overlay.dismiss(); tab = Tab.LIBRARY; libPage = LibPage.Downloads; expanded = false }
+            AppActivity.ACTION_OPEN_PLAYER -> { overlay.dismiss(); expanded = true }
+            AppActivity.ACTION_OPEN_DOWNLOADS -> { overlay.dismiss(); tab = Tab.LIBRARY; libPage = LibPage.Downloads; expanded = false }
             else -> sharedText(intent)?.let {
                 overlay.dismiss()
                 tab = Tab.SEARCH; expanded = false

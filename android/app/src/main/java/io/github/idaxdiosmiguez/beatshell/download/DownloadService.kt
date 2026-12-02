@@ -22,7 +22,7 @@ import io.github.idaxdiosmiguez.beatshell.core.Library
 import io.github.idaxdiosmiguez.beatshell.core.Py
 import io.github.idaxdiosmiguez.beatshell.core.PyProgress
 import io.github.idaxdiosmiguez.beatshell.core.Track
-import io.github.idaxdiosmiguez.beatshell.ui.MainActivity
+import io.github.idaxdiosmiguez.beatshell.ui.AppActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -247,7 +247,7 @@ class DownloadService : LifecycleService() {
     }
 
     private fun openApp() = PendingIntent.getActivity(
-        this, 1, Intent(this, MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_DOWNLOADS),
+        this, 1, Intent(this, AppActivity::class.java).setAction(AppActivity.ACTION_OPEN_DOWNLOADS),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 

@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -89,6 +90,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -648,6 +651,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                 val supported = com.kyant.backdrop.isRenderEffectSupported()
                 SwitchRow("Reducir transparencia", if (supported) "Cambia el cristal por superficies opacas: se lee mejor y gasta menos batería."
                     else "El cristal necesita Android 12 o superior: aquí ya se usan superficies opacas.", reduce || !supported, enabled = supported) { vm.library.setReduceGlass(it) }
+                PalettePicker(vm)
             }
             SettingsGroup("YouTube") {
                 val updating by vm.updating.collectAsState()
@@ -664,6 +668,41 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
             Text("BeatShell ${BuildConfig.VERSION_NAME}", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = c.muted)
             Text("Software libre (GPL-2.0)\ngithub.com/IdaxDiosMiguez/BeatShell", color = c.faint, fontSize = 13.sp, lineHeight = 19.sp, textAlign = TextAlign.Center)
             Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+/** Paleta de la app: la interfaz cambia al momento y el icono del lanzador, al salir. */
+@Composable
+private fun PalettePicker(vm: MainViewModel) {
+    val c = LocalBs.current
+    val selected = LocalPalette.current
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Text("Color de la app", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = c.text)
+        Text("Cambia toda la interfaz y también el icono. El de la pantalla de inicio se actualiza al salir de BeatShell.", color = c.muted, fontSize = 13.sp, lineHeight = 18.sp)
+        Spacer(Modifier.height(12.dp))
+        Column(Modifier.widthIn(max = 420.dp).fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            AppPalette.entries.chunked(3).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    row.forEach { p ->
+                        val on = p == selected
+                        Column(
+                            Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
+                                .background(if (on) c.accent.copy(alpha = 0.16f) else androidx.compose.ui.graphics.Color.Transparent)
+                                .selectable(on, role = Role.RadioButton) { vm.library.setPalette(p.id) }
+                                .padding(vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            val shape = RoundedCornerShape(17.dp)
+                            LogoMark(Modifier.size(62.dp).clip(shape)
+                                .border(if (on) 2.dp else 1.dp, if (on) c.accent else c.hairline, shape), p)
+                            Spacer(Modifier.height(7.dp))
+                            Text(p.label, color = if (on) c.accent else c.text, fontSize = 13.sp, maxLines = 1,
+                                fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium)
+                        }
+                    }
+                }
+            }
         }
     }
 }

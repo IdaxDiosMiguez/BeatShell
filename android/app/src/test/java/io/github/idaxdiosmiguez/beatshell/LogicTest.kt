@@ -1,15 +1,20 @@
 package io.github.idaxdiosmiguez.beatshell
 
 import android.content.Intent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import io.github.idaxdiosmiguez.beatshell.core.Py
 import io.github.idaxdiosmiguez.beatshell.core.Track
 import io.github.idaxdiosmiguez.beatshell.download.DownloadJob
 import io.github.idaxdiosmiguez.beatshell.download.DownloadService
 import io.github.idaxdiosmiguez.beatshell.download.DownloadState
 import io.github.idaxdiosmiguez.beatshell.download.Downloads
+import io.github.idaxdiosmiguez.beatshell.ui.AppPalette
 import io.github.idaxdiosmiguez.beatshell.ui.LibPage
 import io.github.idaxdiosmiguez.beatshell.ui.PlayerProgress
 import io.github.idaxdiosmiguez.beatshell.ui.SoftBlur
+import io.github.idaxdiosmiguez.beatshell.ui.colorsFor
 import io.github.idaxdiosmiguez.beatshell.ui.filterTracks
 import io.github.idaxdiosmiguez.beatshell.ui.humanDuration
 import io.github.idaxdiosmiguez.beatshell.ui.isSpotifyLink
@@ -119,5 +124,40 @@ class LogicTest {
         assertEquals(out[16 * n + 14], out[16 * n + 18])
         assertEquals(out[14 * n + 16], out[18 * n + 16])
         assertEquals(0xFF000000.toInt(), out[0])
+    }
+
+    @Test fun `la paleta del icono se recuerda por su id`() {
+        for (p in AppPalette.entries) assertEquals(p, AppPalette.of(p.id))
+        assertEquals(AppPalette.GAMEBOY, AppPalette.of(null))
+        assertEquals(AppPalette.GAMEBOY, AppPalette.of("una que ya no existe"))
+    }
+
+    @Test fun `los colores del icono coinciden con los recursos generados`() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        for (p in AppPalette.entries) {
+            val id = context.resources.getIdentifier("icon_bg_${p.id}", "color", context.packageName)
+            assertEquals(p.id, p.background.toArgb(), context.getColor(id))
+            val xml = java.io.File("src/main/res/drawable/ic_icon_${p.id}.xml").readText()
+            for (c in listOf(p.prompt, p.pads, p.band)) assertTrue(p.id, "#%06X".format(c.toArgb() and 0xFFFFFF) in xml)
+        }
+    }
+
+    @Test fun `todas las paletas se leen bien en claro y en oscuro`() {
+        fun contrast(a: Color, b: Color): Float {
+            val (hi, lo) = listOf(a.luminance(), b.luminance()).sortedDescending()
+            return (hi + 0.05f) / (lo + 0.05f)
+        }
+        for (p in AppPalette.entries) for (night in listOf(true, false)) {
+            val c = colorsFor(p, night)
+            val where = "$p ${if (night) "oscuro" else "claro"}"
+            for (surface in listOf(c.bg, c.solid)) {
+                for ((name, fg) in mapOf("texto" to c.text, "secundario" to c.muted, "tenue" to c.faint, "acento" to c.accent, "error" to c.error)) {
+                    assertTrue("$where: $name ${contrast(fg, surface)}", contrast(fg, surface) >= 4.5f)
+                }
+            }
+            assertTrue("$where: texto del botón", contrast(c.accentText, c.accent) >= 4.5f)
+            assertEquals(3, c.lights.size)
+            assertEquals(where, night && p != AppPalette.LIGHT, c.dark)
+        }
     }
 }

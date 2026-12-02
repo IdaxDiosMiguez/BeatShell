@@ -121,6 +121,16 @@ class Library private constructor(private val context: Context) {
         prefs.edit { putBoolean("reduce_glass", on) }
     }
 
+    private val _palette = MutableStateFlow(prefs.getString("palette", null))
+
+    /** Id de la paleta de la app y de su icono (null: la de por defecto). */
+    val palette: StateFlow<String?> = _palette.asStateFlow()
+
+    fun setPalette(id: String) {
+        _palette.value = id
+        prefs.edit { putString("palette", id) }
+    }
+
     // ------------------------------------------------------------------ playlists
     private fun loadPlaylists(): List<Playlist> = runCatching {
         if (!playlistsFile.exists()) return emptyList()

@@ -22,7 +22,7 @@ import org.junit.runner.RunWith
 /** YouTube y Spotify de verdad: puede fallar si limitan la red desde la que se prueba. */
 @NeedsNetwork
 @RunWith(AndroidJUnit4::class)
-class NetworkTest {
+class NetworkTest : AppOnScreen() {
     private val video = "https://youtu.be/dQw4w9WgXcQ"
 
     @Before fun clean() = onMain { cleanLibrary() }

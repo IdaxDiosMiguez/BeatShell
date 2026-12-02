@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generado por android/tools/make_icons.py -->
+<resources>
+    <color name="icon_bg_gameboy">#10260F</color>
+    <color name="icon_bg_neon">#1A1430</color>
+    <color name="icon_bg_sunset">#2A1218</color>
+    <color name="icon_bg_ice">#0D1830</color>
+    <color name="icon_bg_mono">#0E0E11</color>
+    <color name="icon_bg_light">#F6F5FA</color>
+</resources>
