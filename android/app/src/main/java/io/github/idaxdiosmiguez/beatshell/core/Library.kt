@@ -4,6 +4,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.provider.MediaStore
 import androidx.core.content.edit
+import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,6 +15,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 const val KIND_PLAYLIST = "playlist"
 const val KIND_ALBUM = "album"
@@ -51,9 +54,9 @@ data class Playlist(
             id = o.getString("id"),
             created = o.optDouble("created", System.currentTimeMillis() / 1000.0),
             sourceUrl = o.optStringOrNull("source_url"),
-            kind = o.optString("kind", KIND_PLAYLIST),
+            kind = o.optStringOrNull("kind") ?: KIND_PLAYLIST,
             parent = o.optStringOrNull("parent"),
-            artist = o.optString("artist", ""),
+            artist = o.optStringOrNull("artist") ?: "",
             thumb = o.optStringOrNull("thumb"),
             customThumb = o.optStringOrNull("custom_thumb"),
             tracks = Track.listFromJson(o.optJSONArray("tracks")),
@@ -78,14 +81,29 @@ internal fun File.writeAtomic(text: String) {
 class Library private constructor(private val context: Context) {
     private val dir = context.filesDir
     private val playlistsFile = File(dir, "playlists.json")
-    private val matchesFile = File(dir, "matches.json")
+    private val matchesFile = File(dir, "matches-v2.json")  // los de antes colaban directos y otras versiones
     private val prefs = context.getSharedPreferences("beatshell", Context.MODE_PRIVATE)
     private val lock = Any()
+
+    // Los archivos se escriben en un hilo aparte: con playlists de cientos de canciones, hacerlo en
+    // el principal se notaba en la interfaz. Un solo hilo, así que el orden se respeta.
+    private val disk = Executors.newSingleThreadExecutor { r -> Thread(r, "library-disk").apply { isDaemon = true } }
+
+    /** Espera a que se escriba lo pendiente (al parar el servicio y en las pruebas). */
+    fun flush() {
+        runCatching { disk.submit {}.get(5, TimeUnit.SECONDS) }
+    }
 
     private val _playlists = MutableStateFlow(loadPlaylists())
     val playlists: StateFlow<List<Playlist>> = _playlists.asStateFlow()
 
     private val matches: MutableMap<String, JSONObject> = loadMatches()
+
+    private val downloadsFile = File(dir, "downloads.json")
+    private val _downloads = MutableStateFlow(loadDownloads())
+
+    /** Canciones descargadas: identidad de la canción ([Track.key]) → URI del archivo. */
+    val downloads: StateFlow<Map<String, String>> = _downloads.asStateFlow()
 
     // ------------------------------------------------------------------ ajustes
     /** Arranque al momento con el formato 18 (más datos) en vez de esperar ~5 s al m4a. */
@@ -93,19 +111,38 @@ class Library private constructor(private val context: Context) {
         get() = prefs.getBoolean("fast_start", true)
         set(v) = prefs.edit { putBoolean("fast_start", v) }
 
+    private val _reduceGlass = MutableStateFlow(prefs.getBoolean("reduce_glass", false))
+
+    /** Superficies opacas en vez de cristal (más legible y gasta menos en móviles lentos). */
+    val reduceGlass: StateFlow<Boolean> = _reduceGlass.asStateFlow()
+
+    fun setReduceGlass(on: Boolean) {
+        _reduceGlass.value = on
+        prefs.edit { putBoolean("reduce_glass", on) }
+    }
+
     // ------------------------------------------------------------------ playlists
     private fun loadPlaylists(): List<Playlist> = runCatching {
         if (!playlistsFile.exists()) return emptyList()
-        val a = JSONArray(playlistsFile.readText())
+        val a = runCatching { JSONArray(playlistsFile.readText()) }.getOrElse {
+            // Archivo dañado: se aparta en vez de machacarlo al guardar la próxima vez.
+            playlistsFile.copyTo(File(dir, "playlists.json.bak"), overwrite = true)
+            return emptyList()
+        }
         (0 until a.length()).mapNotNull { i -> runCatching { Playlist.fromJson(a.getJSONObject(i)) }.getOrNull() }
     }.getOrDefault(emptyList())
 
     private fun save(list: List<Playlist>) {
         synchronized(lock) {
             _playlists.value = list
-            playlistsFile.writeAtomic(JSONArray().apply { list.forEach { put(it.toJson()) } }.toString(1))
+            disk.execute {
+                // Si hay otro cambio esperando, ya escribirá él la versión buena.
+                if (_playlists.value === list) runCatching { playlistsFile.writeAtomic(toJson(list)) }
+            }
         }
     }
+
+    private fun toJson(list: List<Playlist>) = JSONArray().apply { list.forEach { put(it.toJson()) } }.toString(1)
 
     private fun edit(fn: (List<Playlist>) -> List<Playlist>) = synchronized(lock) { save(fn(_playlists.value)) }
 
@@ -188,6 +225,7 @@ class Library private constructor(private val context: Context) {
 
     fun setCustomThumb(id: String, uri: String?) {
         val old = playlist(id)?.customThumb
+        if (old == uri) return
         edit { l -> l.map { if (it.id == id) it.copy(customThumb = uri) else it } }
         if (old != null && old != uri) {
             val f = File(old.removePrefix("file://"))
@@ -219,9 +257,15 @@ class Library private constructor(private val context: Context) {
         out
     }.getOrNull()
 
-    fun rename(id: String, name: String) = edit { l -> l.map { if (it.id == id) it.copy(name = name.trim()) else it } }
+    fun rename(id: String, name: String) {
+        val n = name.trim()
+        if (n.isNotEmpty()) edit { l -> l.map { if (it.id == id) it.copy(name = n) else it } }
+    }
 
-    fun delete(id: String) = edit { l -> l.filterNot { it.id == id || it.parent == id } }
+    fun delete(id: String) {
+        setCustomThumb(id, null)  // borra también su foto
+        edit { l -> l.filterNot { it.id == id || it.parent == id } }
+    }
 
     fun addTo(id: String, tracks: List<Track>): Int {
         var added = 0
@@ -229,7 +273,7 @@ class Library private constructor(private val context: Context) {
             l.map { p ->
                 if (p.id != id) return@map p
                 val keys = p.tracks.map { it.key }.toSet()
-                val new = tracks.filter { it.key !in keys }.map { it.copyNew() }
+                val new = tracks.filter { it.key !in keys }.distinctBy { it.key }.map { it.copyNew() }
                 added = new.size
                 p.copy(tracks = p.tracks + new)
             }
@@ -244,15 +288,16 @@ class Library private constructor(private val context: Context) {
         l.map { p ->
             if (p.id != id) return@map p
             val t = p.tracks.toMutableList()
+            if (index !in t.indices) return@map p
             val j = (index + delta).coerceIn(0, t.lastIndex)
-            if (index !in t.indices || j == index) return@map p
+            if (j == index) return@map p
             t.add(j, t.removeAt(index))
             p.copy(tracks = t)
         }
     }
 
     /** Exporta todas las playlists en el formato de escritorio. */
-    fun exportJson(): String = JSONArray().apply { _playlists.value.forEach { put(it.toJson()) } }.toString(1)
+    fun exportJson(): String = toJson(_playlists.value)
 
     /** Importa un `playlists.json` (de escritorio o de otro teléfono). Devuelve cuántas añadió. */
     fun importJson(text: String): Int {
@@ -283,8 +328,50 @@ class Library private constructor(private val context: Context) {
     fun putMatch(key: String, track: Track) {
         synchronized(matches) {
             matches[key] = track.toJson()
-            matchesFile.writeAtomic(JSONObject(matches as Map<*, *>).toString())
+            val text = JSONObject(matches as Map<*, *>).toString()
+            disk.execute { runCatching { matchesFile.writeAtomic(text) } }
         }
+    }
+
+    // ------------------------------------------------------------------ descargadas
+    private fun loadDownloads(): Map<String, String> = runCatching {
+        val o = JSONObject(downloadsFile.readText())
+        o.keys().asSequence().associateWith { o.getString(it) }
+    }.getOrDefault(emptyMap())
+
+    private fun editDownloads(fn: (Map<String, String>) -> Map<String, String>) = synchronized(lock) {
+        val map = fn(_downloads.value)
+        _downloads.value = map
+        disk.execute { if (_downloads.value === map) runCatching { downloadsFile.writeAtomic(JSONObject(map).toString()) } }
+    }
+
+    /** Claves de una canción: la suya y la de su vídeo, para que la misma canción cuente por las dos vías. */
+    private fun keysOf(t: Track) = setOfNotNull(t.key, t.videoId?.let { "y:$it" }, match(t.key)?.videoId?.let { "y:$it" })
+
+    fun putDownload(t: Track, uri: String) = editDownloads { it + keysOf(t).associateWith { uri } }
+
+    /** Archivo descargado de esta canción, si sigue en el teléfono. */
+    fun downloaded(t: Track): String? {
+        val uri = keysOf(t).firstNotNullOfOrNull { _downloads.value[it] } ?: return null
+        val alive = runCatching {
+            context.contentResolver.openAssetFileDescriptor(uri.toUri(), "r")?.use { true } ?: false
+        }.getOrDefault(false)
+        if (!alive) editDownloads { m -> m.filterValues { it != uri } }  // la borraste desde otra app
+        return uri.takeIf { alive }
+    }
+
+    fun isDownloaded(t: Track): Boolean = keysOf(t).any { it in _downloads.value }
+
+    /** Borra el archivo descargado; la canción sigue en tus playlists y vuelve a sonar por internet. */
+    fun deleteDownload(t: Track): Boolean {
+        val uri = keysOf(t).firstNotNullOfOrNull { _downloads.value[it] } ?: return false
+        val ok = runCatching {
+            if (uri.startsWith("file://")) File(uri.removePrefix("file://")).delete()
+            else context.contentResolver.delete(uri.toUri(), null, null) > 0
+        }.getOrDefault(false)
+        val gone = ok || downloaded(t) == null
+        if (gone) editDownloads { m -> m.filterValues { it != uri } }
+        return gone
     }
 
     // ------------------------------------------------------------------ música del teléfono
@@ -329,22 +416,27 @@ class Library private constructor(private val context: Context) {
 object Session {
     private fun file(context: Context) = File(context.filesDir, "session.json")
 
-    fun save(context: Context, tracks: List<Track>, index: Int, positionMs: Long, shuffle: Boolean, repeat: Int) {
+    /** [order]: uids en el orden original, para poder quitar el aleatorio también tras reiniciar. */
+    fun save(context: Context, tracks: List<Track>, index: Int, positionMs: Long, shuffle: Boolean, repeat: Int,
+             order: List<String>? = null) {
         val o = JSONObject().apply {
             put("index", index); put("position_ms", positionMs)
             put("shuffle", shuffle); put("repeat", repeat)
             put("tracks", Track.listToJson(tracks))
+            if (order != null) put("order", JSONArray(order))
         }
         runCatching { file(context).writeAtomic(o.toString()) }
     }
 
-    data class Saved(val tracks: List<Track>, val index: Int, val positionMs: Long, val shuffle: Boolean, val repeat: Int)
+    data class Saved(val tracks: List<Track>, val index: Int, val positionMs: Long, val shuffle: Boolean, val repeat: Int,
+                     val order: List<String>? = null)
 
     fun load(context: Context): Saved? = runCatching {
         val o = JSONObject(file(context).readText())
         val tracks = Track.listFromJson(o.optJSONArray("tracks"))
         if (tracks.isEmpty()) return null
         Saved(tracks, o.optInt("index").coerceIn(0, tracks.lastIndex), o.optLong("position_ms"),
-            o.optBoolean("shuffle"), o.optInt("repeat"))
+            o.optBoolean("shuffle"), o.optInt("repeat").coerceIn(0, 2),
+            o.optJSONArray("order")?.let { a -> (0 until a.length()).map { a.getString(it) } })
     }.getOrNull()
 }

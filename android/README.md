@@ -5,8 +5,10 @@ Spotify, cola con aleatorio y repetir, música del teléfono, playlists guardada
 Sigue sonando con la pantalla apagada y con la app cerrada, con notificación multimedia,
 controles en la pantalla de bloqueo y respuesta a los botones de auriculares y Bluetooth.
 
-Misma estética que la versión de escritorio: fondo oscuro neutro, un único acento rosa y modo
-claro/oscuro automático según el sistema.
+Interfaz de cristal: barras, botones y menús flotan sobre el contenido y lo desenfocan y refractan, con
+la portada de lo que suena dando color al fondo. Modo claro/oscuro automático según el sistema. La
+refracción necesita Android 13 y el desenfoque Android 12; en versiones anteriores, o con *Ajustes →
+Reducir transparencia*, las superficies son opacas.
 
 ## Instalar el APK
 
@@ -48,13 +50,18 @@ Requisitos: Android 7.0 o superior en un teléfono de 64 bits (prácticamente to
   sistema → Apps → BeatShell → Abrir de forma predeterminada → Añadir enlace*. Compartir funciona siempre.
 - **Cola**: pestaña *Cola*. Tocar salta a esa canción; el menú `⋮` permite quitar o mover.
   Aleatorio y repetir (todo / una) están en el reproductor a pantalla completa.
+- **Reproductor**: toca la cápsula de abajo para abrirlo. Desliza la portada a los lados para cambiar de
+  canción y hacia abajo para cerrarlo.
+- **Versión equivocada**: las canciones de Spotify se buscan primero en el catálogo de YouTube Music, que
+  tiene las grabaciones oficiales. Si alguna no es la que esperabas, *⋮ → Elegir otra versión…*.
 - **Menú de cada canción** (`⋮` o pulsación larga): reproducir a continuación, añadir a la cola,
   añadir a una playlist, descargar.
 - **Biblioteca**: música del teléfono, playlists guardadas (también álbumes y playlists de
   YouTube/Spotify con *⋮ → Guardar en biblioteca*), descargas y ajustes. Las playlists usan el
   mismo `playlists.json` que la versión de escritorio: se pueden importar y exportar.
 - **Descargas**: se guardan en `Música/BeatShell` en **M4A** (el audio AAC original de YouTube,
-  sin recodificar) con título, artista y portada. Aparecen también en *Música del teléfono*.
+  sin recodificar) con título, artista y portada. Aparecen también en *Música del teléfono*. Las
+  canciones descargadas llevan una marca en las listas y suenan desde el teléfono, también sin conexión.
 
 ## Construir
 
@@ -96,6 +103,20 @@ Para probarlo en un emulador o en un teléfono conectado por USB:
 ./gradlew installDebug
 ```
 
+### Pruebas
+
+```bash
+PYTHONPATH=src python -m unittest discover tests                                    # emparejado Spotify → YouTube
+PYTHONPATH=android/app/src/main/python:src python -m unittest discover android/tests  # puente Python, sin red
+cd android
+./gradlew testDebugUnitTest          # biblioteca, cola guardada, enlaces… en la JVM
+./gradlew connectedDebugAndroidTest  # servicio de audio e interfaz, en un emulador o teléfono
+```
+
+Las de `NetworkTest` usan YouTube y Spotify de verdad; para saltárselas:
+`-Pandroid.testInstrumentationRunnerArguments.notAnnotation=io.github.idaxdiosmiguez.beatshell.NeedsNetwork`.
+Las pruebas en el dispositivo borran las playlists de la versión *debug* (la de *release* no se toca).
+
 El workflow [`.github/workflows/android.yml`](../.github/workflows/android.yml) construye los dos
 APK en cada PR que toca `android/` o el núcleo, y en cada etiqueta `android-v*` crea un borrador de
 release con el APK.
@@ -103,7 +124,9 @@ release con el APK.
 ## Cómo está hecho
 
 - **Interfaz**: Kotlin y Jetpack Compose (Material 3 con los colores de
-  `desktop/beatshell_desktop/style.py`).
+  `desktop/beatshell_desktop/style.py`). El cristal está en `ui/Glass.kt`, sobre
+  [Backdrop](https://github.com/Kyant0/AndroidLiquidGlass); los menús y diálogos, en `ui/Overlay.kt`,
+  van dentro de la propia ventana para poder refractar lo que tienen detrás.
 - **Audio**: [Media3](https://developer.android.com/media/media3) — ExoPlayer dentro de un
   `MediaSessionService` en primer plano de tipo `mediaPlayback`. Media3 gestiona la notificación,
   la pantalla de bloqueo, los botones multimedia y el *audio focus*; además se pausa al desconectar
@@ -130,4 +153,4 @@ release con el APK.
 
 BeatShell es GPL-2.0-only, así que no se usa nada GPL-3.0 (por ejemplo NewPipeExtractor).
 - yt-dlp: Unlicense (dominio público). Chaquopy: MIT. mutagen: GPL-2.0-or-later.
-- Media3, Jetpack Compose, AndroidX, Kotlin y Coil: Apache-2.0, como todo el SDK de Android.
+- Media3, Jetpack Compose, AndroidX, Kotlin, Coil y Backdrop: Apache-2.0, como todo el SDK de Android.

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import threading
 import time
-from difflib import SequenceMatcher
-from typing import Any, Callable
+import urllib.request
+from typing import Any, Callable, Iterable, Iterator
 from urllib.parse import parse_qs, urlparse
 
 import yt_dlp
@@ -15,18 +16,13 @@ import yt_dlp
 from ..audio import Source
 from ..ffmpeg import ffmpeg_exe
 from ..models import YOUTUBE, Track, youtube_id
-from . import Collection
+from . import Collection, matching
 
 # Etiquetas que ensucian los títulos de YouTube y no aportan nada.
 _NOISE = re.compile(
     r"\s*[\(\[\{][^\)\]\}]*?\b(official|oficial|video|vídeo|videoclip|audio|lyrics?|letra|"
     r"visuali[sz]er|hd|hq|4k|mv|m/v|clip)\b[^\)\]\}]*[\)\]\}]",
     re.I,
-)
-_BAD_WORDS = (
-    "live", "en vivo", "directo", "cover", "karaoke", "instrumental", "remix", "sped up",
-    "slowed", "reverb", "8d", "nightcore", "tutorial", "reaction", "lesson", "acoustic",
-    "bass boosted", "1 hour", "loop",
 )
 
 
@@ -265,50 +261,120 @@ def video_track(url: str) -> Track:
     )
 
 
-# ------------------------------------------------------------------ emparejar
-def _words(s: str) -> set[str]:
-    return set(re.sub(r"[^\w\s]", " ", s.lower()).split())
+# ------------------------------------------------------------------ YouTube Music
+_MUSIC_URL = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
+_MUSIC_SONGS = "EgWKAQIIAWoKEAkQBRAKEAMQBA=="  # filtro «Canciones»
 
 
-def match_score(candidate: Track, raw_title: str, channel: str, target: Track, rank: int) -> float:
-    score = -rank * 1.5
-    if target.duration and candidate.duration:
-        diff = abs(candidate.duration - target.duration)
-        score += 30 - diff * 2 if diff <= 15 else -20 - min(diff, 120) / 4
-    tw = _words(target.title)
-    cw = _words(raw_title)
-    if tw:
-        score += 40 * len(tw & cw) / len(tw)
-    score += 12 * SequenceMatcher(None, target.title.lower(), candidate.title.lower()).ratio()
-    main_artist = (target.artist or "").split(",")[0].strip().lower()
-    hay = f"{raw_title} {channel}".lower()
-    if main_artist and main_artist in hay:
-        score += 20
-    if channel.endswith("- Topic"):
-        score += 12
-    if re.search(r"official audio|audio oficial", raw_title, re.I):
-        score += 6
-    target_text = f"{target.title} {target.album}".lower()
-    for bad in _BAD_WORDS:
-        if bad in raw_title.lower() and bad not in target_text:
-            score -= 25
-    return score
+def _find_all(node: Any, key: str) -> Iterator[Any]:
+    if isinstance(node, dict):
+        if key in node:
+            yield node[key]
+        for v in node.values():
+            yield from _find_all(v, key)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _find_all(v, key)
 
 
-def find_match(target: Track) -> Track:
-    """Busca en YouTube la mejor versión de una canción (p. ej. de Spotify)."""
-    query = target.search_query
-    info = _extract(f"ytsearch6:{query}", extract_flat="in_playlist")
-    best: tuple[float, Track] | None = None
-    for rank, e in enumerate(info.get("entries") or []):
-        if not e or not (cand := _entry_to_track(e)):
+def _parse_songs(data: dict[str, Any]) -> list[Track]:
+    out = []
+    for item in _find_all(data, "musicResponsiveListItemRenderer"):
+        vid = (item.get("playlistItemData") or {}).get("videoId")
+        cols = [(c.get("musicResponsiveListItemFlexColumnRenderer") or {}).get("text", {}).get("runs") or []
+                for c in item.get("flexColumns") or []]
+        if not vid or len(cols) < 2 or not cols[0]:
             continue
-        s = match_score(cand, e.get("title") or "", e.get("channel") or "", target, rank)
-        if best is None or s > best[0]:
-            best = (s, cand)
-    if best is None:
-        raise YouTubeError(f"No se encontró «{query}» en YouTube")
-    return best[1]
+        # «Artista, Otro • Álbum • 3:19» (a veces falta el álbum)
+        parts = "".join(r.get("text", "") for r in cols[1]).split(" • ")
+        duration = None
+        if re.fullmatch(r"(?:\d+:)?\d+:\d\d", parts[-1].strip()):
+            duration = 0.0
+            for n in parts.pop().strip().split(":"):
+                duration = duration * 60 + int(n)
+        out.append(Track(
+            title="".join(r.get("text", "") for r in cols[0]),
+            artist=parts[0].strip() if parts else "",
+            album=parts[1].strip() if len(parts) > 1 else "",
+            duration=duration, source=YOUTUBE,
+            url=f"https://www.youtube.com/watch?v={vid}", thumb=thumb_for(vid),
+        ))
+    return out
+
+
+def search_songs(query: str, limit: int = 10) -> list[Track]:
+    """Canciones del catálogo de YouTube Music: la grabación oficial de cada disco, con su álbum."""
+    body = json.dumps({
+        "context": {"client": {"clientName": "WEB_REMIX", "clientVersion": "1.20260101.01.00", "hl": "en"}},
+        "query": query, "params": _MUSIC_SONGS,
+    }).encode()
+    req = urllib.request.Request(_MUSIC_URL, data=body, headers={
+        "Content-Type": "application/json", "User-Agent": "Mozilla/5.0", "Origin": "https://music.youtube.com"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return _parse_songs(json.load(resp))[:limit]
+
+
+# ------------------------------------------------------------------ emparejar
+def _music_candidates(target: Track) -> list[matching.Candidate]:
+    try:
+        songs = search_songs(f"{target.title} {target.artist}".strip())
+    except (OSError, ValueError, AttributeError, TypeError):
+        return []  # si YouTube Music falla o cambia, queda la búsqueda normal
+    return [matching.Candidate(t, t.title, t.artist, i, song=True) for i, t in enumerate(songs)]
+
+
+def _video_candidates(target: Track) -> list[matching.Candidate]:
+    info = _extract(f"ytsearch10:{target.search_query}", extract_flat="in_playlist")
+    return [matching.Candidate(t, e.get("title") or "", e.get("channel") or "", i)
+            for i, e in enumerate(info.get("entries") or []) if e and (t := _entry_to_track(e))]
+
+
+def find_match(target: Track, exclude: Iterable[str] = ()) -> Track:
+    """La misma grabación de una canción (p. ej. de Spotify) en YouTube.
+
+    Primero el catálogo de YouTube Music; si ahí no está clara la versión, también los vídeos.
+    `exclude`: ids de vídeo que no valen (no disponibles).
+    """
+    skip = set(exclude)
+
+    def usable(cands: list[matching.Candidate]) -> list[matching.Candidate]:
+        return [c for c in cands if youtube_id(c.track.url) not in skip]
+
+    cands = usable(_music_candidates(target))
+    best = matching.ranked(cands, target)
+    if best and best[0][0].sure:
+        return best[0][1].track
+    try:
+        cands += usable(_video_candidates(target))
+    except YouTubeError:
+        if not cands:
+            raise
+    best = matching.ranked(cands, target)
+    if not best:
+        raise YouTubeError(f"No se encontró «{target.search_query}» en YouTube")
+    return best[0][1].track
+
+
+def match_candidates(target: Track, limit: int = 12) -> list[Track]:
+    """Versiones posibles de una canción, de la más parecida a la menos, para elegir a mano."""
+    cands = _music_candidates(target)
+    try:
+        cands += _video_candidates(target)
+    except YouTubeError:
+        if not cands:
+            raise
+    seen: set[str | None] = set()
+    out = []
+    for _, c in matching.ranked(cands, target):
+        vid = youtube_id(c.track.url)
+        if vid in seen:
+            continue
+        seen.add(vid)
+        # Con el título tal cual: «(Live at Wembley)» es justo lo que hay que ver al elegir.
+        c.track.title = c.raw_title if c.song else (re.sub(r"\s{2,}", " ", c.raw_title) or c.track.title)
+        c.track.artist = c.track.artist if c.song else clean_channel(c.channel)
+        out.append(c.track)
+    return out[:limit]
 
 
 # ------------------------------------------------------------------ descargas

@@ -25,12 +25,13 @@ android {
         applicationId = "io.github.idaxdiosmiguez.beatshell"
         minSdk = 24
         targetSdk = 36
-        versionCode = (System.getenv("BEATSHELL_VERSION_CODE") ?: "1").toInt()
-        versionName = "0.1.0"
+        versionCode = (System.getenv("BEATSHELL_VERSION_CODE") ?: "2").toInt()
+        versionName = "0.2.0"
         ndk {
             // Teléfonos de 64 bits (casi todos) y emuladores x86_64.
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -65,6 +66,11 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        animationsDisabled = true
     }
 
     packaging {
@@ -118,4 +124,18 @@ dependencies {
 
     implementation("io.coil-kt.coil3:coil-compose:3.6.3")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
+    // Cristal (desenfoque y refracción de lo que hay detrás). Apache-2.0.
+    implementation("io.github.kyant0:backdrop:2.0.1")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.test:core-ktx:1.7.0")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
+
+    androidTestImplementation(platform("androidx.compose:compose-bom:2026.11.01"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test:rules:1.7.0")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

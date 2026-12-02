@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
+import io.github.idaxdiosmiguez.beatshell.core.BeatShellError
 import io.github.idaxdiosmiguez.beatshell.core.Library
 import io.github.idaxdiosmiguez.beatshell.core.Py
 import io.github.idaxdiosmiguez.beatshell.core.SPOTIFY
@@ -19,6 +20,9 @@ import java.util.concurrent.Future
 
 /** Error al sacar el stream (no es de red): no tiene sentido que ExoPlayer lo reintente. */
 class ResolveException(message: String) : IOException(message)
+
+/** YouTube limita esta red: ni se reintenta ni se salta a otra canción (pasaría lo mismo). */
+class BlockedException(message: String) : IOException(message)
 
 /** Sin conexión al sacar el stream: se reintenta y, si sigue, se para (no se salta la canción). */
 class OfflineException(message: String) : IOException(message)
@@ -43,21 +47,39 @@ class StreamResolver(private val library: Library) : ResolvingDataSource.Resolve
     // pidiendo el mismo archivo (los bytes de otro formato no casarían).
     private val pinned = ConcurrentHashMap<String, StreamInfo>()
     private val hq = ConcurrentHashMap<String, StreamInfo>()
+    private val localPinned = ConcurrentHashMap<String, String>()
     private val pending = ConcurrentHashMap<String, Future<*>>()
+    private val matching = ConcurrentHashMap<String, Any>()
+
+    /** Hasta cuándo no se adelanta nada porque YouTube está limitando esta red. */
+    @Volatile private var quietUntil = 0L
     private val pool = Executors.newFixedThreadPool(2) { r -> Thread(r, "stream-prefetch").apply { isDaemon = true } }
 
     override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
         val uri = dataSpec.uri
         if (uri.scheme != Track.SCHEME) return dataSpec
         val uid = uri.getQueryParameter("uid") ?: uri.toString()
+        // Si está descargada suena desde el teléfono (salvo que ya hubiera empezado por internet).
+        if (pinned[uid] == null) {
+            val local = localPinned[uid] ?: trackOf(uri)?.let(library::downloaded)
+            if (local != null) {
+                localPinned[uid] = local
+                return dataSpec.buildUpon().setUri(Uri.parse(local)).build()
+            }
+        }
         val stream = try {
-            streamFor(uid, videoIdFor(uri, uid))
+            open(uri, uid)
         } catch (e: InterruptedException) {
             throw InterruptedIOException("cancelado")
         } catch (e: IOException) {
             throw e
-        } catch (e: io.github.idaxdiosmiguez.beatshell.core.BeatShellError) {
-            throw if (e.network) OfflineException(e.message ?: "Sin conexión") else ResolveException(e.message ?: "No se pudo abrir la canción")
+        } catch (e: BeatShellError) {
+            val msg = e.message ?: "No se pudo abrir la canción"
+            throw when {
+                e.network -> OfflineException(msg)
+                e.blocked -> BlockedException(msg)
+                else -> ResolveException(msg)
+            }
         } catch (e: Exception) {
             throw ResolveException(e.message ?: "No se pudo abrir la canción")
         }
@@ -65,6 +87,27 @@ class StreamResolver(private val library: Library) : ResolvingDataSource.Resolve
             .setUri(Uri.parse(stream.url))
             .setHttpRequestHeaders(dataSpec.httpRequestHeaders + stream.headers)
             .build()
+    }
+
+    /** La pista (o lo justo para identificarla) que hay detrás de una URI beatshell://. */
+    private fun trackOf(uri: Uri): Track? = runCatching {
+        if (uri.authority == YOUTUBE) Track(title = "", url = "https://www.youtube.com/watch?v=${uri.lastPathSegment}")
+        else Track.fromJson(uri.getQueryParameter("j")!!)
+    }.getOrNull()
+
+    private fun open(uri: Uri, uid: String): StreamInfo {
+        val vid = videoIdFor(uri, uid)
+        return try {
+            streamFor(uid, vid)
+        } catch (e: BeatShellError) {
+            // El vídeo emparejado ya no está (borrado, bloqueado en este país…): se busca otro, una vez.
+            if (uri.authority != SPOTIFY || e.network || e.blocked) throw e
+            val track = trackOf(uri) ?: throw e
+            val other = runCatching { Py.matchBlocking(track, exclude = vid) }.getOrNull() ?: throw e
+            library.putMatch(track.key, other)
+            onMatched?.invoke(uid, other)
+            streamFor(uid, other.videoId ?: throw e)
+        }
     }
 
     private fun videoIdFor(uri: Uri, uid: String): String {
@@ -76,8 +119,11 @@ class StreamResolver(private val library: Library) : ResolvingDataSource.Resolve
 
     private fun matchSpotify(track: Track, uid: String): String {
         library.match(track.key)?.videoId?.let { return it }
-        val found = Py.matchBlocking(track)
-        library.putMatch(track.key, found)
+        // La que suena y la que se adelanta pueden ser la misma: se busca una sola vez.
+        val found = synchronized(matching.getOrPut(track.key) { Any() }) {
+            library.match(track.key) ?: Py.matchBlocking(track).also { library.putMatch(track.key, it) }
+        }
+        matching.remove(track.key)
         onMatched?.invoke(uid, found)
         return found.videoId ?: throw ResolveException("No se encontró «${track.title}» en YouTube")
     }
@@ -124,12 +170,14 @@ class StreamResolver(private val library: Library) : ResolvingDataSource.Resolve
     }
 
     private fun prefetchVideo(vid: String) {
+        if (System.currentTimeMillis() < quietUntil) return
         if (hq[vid]?.let(::valid) == true || pending.containsKey(vid)) return
         pending[vid] = pool.submit {
             try {
                 hq[vid] = Py.streamBlocking(vid, false)
                 Log.i(TAG, "$vid: calidad alta preparada (${hq[vid]?.client} ${hq[vid]?.format})")
             } catch (e: Exception) {
+                if (e is BeatShellError && e.blocked) quietUntil = System.currentTimeMillis() + 120_000
                 Log.w(TAG, "prefetch $vid: ${e.message}")
             } finally {
                 pending.remove(vid)
@@ -139,9 +187,9 @@ class StreamResolver(private val library: Library) : ResolvingDataSource.Resolve
 
     /** Resuelve con antelación (emparejado de Spotify incluido) una canción que va a sonar. */
     fun prefetch(track: Track) {
-        if (track.isLocal) return
+        if (track.isLocal || library.isDownloaded(track)) return
         track.videoId?.let { prefetchVideo(it); return }
-        if (track.spotifyUri == null) return
+        if (track.spotifyUri == null || System.currentTimeMillis() < quietUntil) return
         library.match(track.key)?.videoId?.let { prefetchVideo(it); return }
         pool.submit {
             try {
@@ -154,13 +202,24 @@ class StreamResolver(private val library: Library) : ResolvingDataSource.Resolve
 
     /** Tras un 403 a mitad de canción: olvida los streams de esa entrada. */
     fun invalidate(uid: String, track: Track?) {
-        pinned.remove(uid)
+        forget(uid)
         track?.videoId?.let { hq.remove(it) }
         track?.let { library.match(it.key) }?.videoId?.let { hq.remove(it) }
     }
 
     fun forget(uid: String) {
         pinned.remove(uid)
+        localPinned.remove(uid)
+    }
+
+    /** Quita lo guardado de canciones que ya no están en la cola (las URL caducan y ocupan). */
+    fun retain(uids: Set<String>) {
+        pinned.keys.retainAll(uids)
+        localPinned.keys.retainAll(uids)
+    }
+
+    fun release() {
+        pool.shutdownNow()
     }
 
     companion object {

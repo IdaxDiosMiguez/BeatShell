@@ -11,6 +11,7 @@ import io.github.idaxdiosmiguez.beatshell.core.Library
 import io.github.idaxdiosmiguez.beatshell.core.Py
 import io.github.idaxdiosmiguez.beatshell.core.Track
 import io.github.idaxdiosmiguez.beatshell.download.Downloads
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +25,14 @@ private val PROFILE_RE = Regex("""open\.spotify\.com/(?:intl-[a-z-]+/)?user/|spo
 fun isSpotifyProfile(text: String) = PROFILE_RE.containsMatchIn(text)
 
 fun isSpotifyLink(text: String) = "open.spotify.com/" in text || text.trim().startsWith("spotify:")
+
+private val SPOTIFY_LINK_RE = Regex("""https?://open\.spotify\.com/\S+|spotify:(?:track|album|playlist|user):[^\s/?#]+""")
+
+/** Primer enlace de Spotify dentro de un texto (p. ej. del portapapeles). */
+fun spotifyLinkIn(text: String): String? = SPOTIFY_LINK_RE.find(text)?.value?.trimEnd(')', '.', ',', ';', '»', '"', '\'')
+
+/** ¿Es un enlace lo que se ha escrito o compartido, aunque venga con texto alrededor? */
+fun looksLikeLink(text: String) = Regex("""https?://\S+|spotify:(track|album|playlist):\w+""").containsMatchIn(text)
 
 data class SearchUi(
     val loading: Boolean = false,
@@ -71,7 +80,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (isSpotifyProfile(t)) { importSpotify(t); return }  // un perfil se importa, no se reproduce
         query.value = t
         searchJob?.cancel()
-        val isLink = t.contains("://") || t.startsWith("spotify:")
+        val isLink = looksLikeLink(t)
         val label = when {
             "spotify" in t -> "Leyendo Spotify…"
             isLink && "list=" in t -> "Abriendo la playlist…"
@@ -88,11 +97,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 } else if (autoplay || col.kind == "video") {
                     if (col.kind == "video") player.playNow(col.tracks[0]) else player.playList(col.tracks)
                 }
-            } catch (e: BeatShellError) {
-                _search.value = SearchUi(error = e.message, results = null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _search.value = SearchUi(error = messageOf(e, "No se pudo abrir"), results = null)
             }
         }
     }
+
+    /** Vuelve a la pantalla de inicio de la búsqueda. */
+    fun clearSearch() {
+        searchJob?.cancel()
+        query.value = ""
+        _search.value = SearchUi()
+    }
+
+    private fun messageOf(e: Exception, fallback: String) = (e as? BeatShellError)?.message ?: fallback
 
     // ------------------------------------------------------------------ importar de Spotify
     /** Texto de la importación en curso (null si no hay ninguna). */
@@ -126,8 +146,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // Una playlist se abre directamente; un perfil lleva a la biblioteca ("").
                 imported.tryEmit(if (prof != null) "" else
                     library.playlists.value.firstOrNull { it.sourceUrl == res.collections.first().url }?.id ?: "")
-            } catch (e: BeatShellError) {
-                toast("No se pudo importar: ${e.message}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast("No se pudo importar: ${messageOf(e, "Spotify respondió algo inesperado")}")
             } finally {
                 _importing.value = null
             }
@@ -144,7 +166,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val kind = if (col.kind == "album") KIND_ALBUM else KIND_PLAYLIST
         val p = library.create(col.name, col.tracks, kind = kind, sourceUrl = col.url,
-            artist = if (kind == KIND_ALBUM) col.owner else "", thumb = col.thumb)
+            artist = col.owner, thumb = col.thumb)
         toast("«${p.name}» guardada en tu biblioteca")
     }
 
@@ -153,6 +175,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         player.enqueue(tracks, next)
         val what = if (tracks.size == 1) "«${tracks[0].title}»" else "${tracks.size} canciones"
         toast(if (next) "$what a continuación" else "$what en la cola")
+    }
+
+    // ------------------------------------------------------------------ versión de YouTube
+    /** Cambia a mano el vídeo con el que suena una canción de Spotify. */
+    fun chooseVersion(t: Track, version: Track) {
+        if (library.match(t.key)?.videoId == version.videoId) return
+        val hadDownload = library.isDownloaded(t)
+        if (hadDownload) library.deleteDownload(t)  // era de la otra versión
+        library.putMatch(t.key, version)
+        player.reload(t)
+        if (hadDownload) download(listOf(t))
+        toast("«${t.title}» sonará con esta versión")
     }
 
     // ------------------------------------------------------------------ playlists
@@ -184,11 +218,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun download(tracks: List<Track>) {
         val n = Downloads.enqueue(getApplication(), tracks)
         toast(when (n) {
-            0 -> "Ya está en descargas"
-            1 -> "Descargando «${tracks.first { !it.isLocal }.title}»"
+            0 -> "Ya está descargado o en camino"
+            1 -> if (tracks.size == 1) "Descargando «${tracks[0].title}»" else "Descargando 1 canción"
             else -> "Descargando $n canciones"
         })
     }
+
+    fun deleteDownload(t: Track) = toast(if (library.deleteDownload(t)) "Descarga borrada" else "No se pudo borrar el archivo")
 
     // ------------------------------------------------------------------ música local
     fun loadLocal() {
@@ -198,14 +234,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ------------------------------------------------------------------ yt-dlp
+    private val _updating = MutableStateFlow(false)
+    val updating: StateFlow<Boolean> = _updating.asStateFlow()
+
     fun updateYtdlp() {
-        toast("Buscando una versión nueva de yt-dlp…")
+        if (_updating.value) return
+        _updating.value = true
         viewModelScope.launch {
             try {
                 val (v, updated) = Py.updateYtdlp()
                 toast(if (updated) "yt-dlp $v descargado: se usará al volver a abrir la app" else "yt-dlp ya está al día ($v)")
-            } catch (e: BeatShellError) {
-                toast("No se pudo actualizar: ${e.message}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast("No se pudo actualizar: ${messageOf(e, "respuesta inesperada")}")
+            } finally {
+                _updating.value = false
             }
         }
     }

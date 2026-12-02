@@ -1,10 +1,13 @@
 package io.github.idaxdiosmiguez.beatshell.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,51 +15,108 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import io.github.idaxdiosmiguez.beatshell.core.Py
+import io.github.idaxdiosmiguez.beatshell.core.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import io.github.idaxdiosmiguez.beatshell.core.Py
-import io.github.idaxdiosmiguez.beatshell.core.Track
 
-enum class Tab(val label: String) { SEARCH("Buscar"), LIBRARY("Biblioteca"), QUEUE("Cola") }
+enum class Tab(val label: String, val icon: ImageVector) {
+    SEARCH("Buscar", Icons.Rounded.Search),
+    LIBRARY("Biblioteca", Icons.Rounded.LibraryMusic),
+    QUEUE("Cola", Icons.AutoMirrored.Rounded.QueueMusic),
+}
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
@@ -65,9 +125,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         if (savedInstanceState == null) pendingIntent.value = intent
         setContent {
-            BeatShellTheme { App(vm, pendingIntent) }
+            val reduce by vm.library.reduceGlass.collectAsState()
+            BeatShellTheme(reduceGlass = reduce) { App(vm, pendingIntent) }
         }
     }
 
@@ -84,7 +146,7 @@ class MainActivity : ComponentActivity() {
 }
 
 /** Texto o enlace que otra app ha compartido o abierto con BeatShell. */
-private fun sharedText(intent: Intent): String? = when (intent.action) {
+internal fun sharedText(intent: Intent): String? = when (intent.action) {
     Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT) ?: intent.getStringExtra(Intent.EXTRA_SUBJECT)
     Intent.ACTION_VIEW -> intent.dataString
     else -> null
@@ -94,17 +156,31 @@ private val audioPermission =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Manifest.permission.READ_MEDIA_AUDIO
     else Manifest.permission.READ_EXTERNAL_STORAGE
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun App(vm: MainViewModel, intents: MutableStateFlow<Intent?>) {
     val c = LocalBs.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val ui by vm.player.state.collectAsState()
+    val downloads by vm.library.downloads.collectAsState()
     var tab by rememberSaveable { mutableStateOf(Tab.SEARCH) }
-    var libPage by remember { mutableStateOf<LibPage>(LibPage.Home) }
+    var libPage by rememberSaveable(stateSaver = LibPage.saver) { mutableStateOf(LibPage.Home) }
     var expanded by rememberSaveable { mutableStateOf(false) }
-    var addTracks by remember { mutableStateOf<List<Track>?>(null) }
-    var newPlaylistFor by remember { mutableStateOf<List<Track>?>(null) }
-    var spotifyImport by remember { mutableStateOf<String?>(null) }  // texto inicial del diálogo
+    val overlay = remember { OverlayState() }
+    val snackbar = remember { SnackbarHostState() }
+
+    fun newPlaylist(tracks: List<Track>) = overlay.input("Nueva playlist", confirm = "Crear") { vm.newPlaylist(it, tracks) }
+    val actions = remember(vm) {
+        TrackActions(vm,
+            addToPlaylist = { tracks ->
+                overlay.show(OverlaySpec.PickPlaylist(tracks.size, vm.library.playlists.value.filterNot { it.isFolder },
+                    onNew = { newPlaylist(tracks) }, onPick = { vm.addToPlaylist(it.id, tracks) }))
+            },
+            chooseVersion = { t ->
+                overlay.show(OverlaySpec.PickVersion(t, vm.library.match(t.key)?.videoId, load = { Py.matchCandidates(t) }) { vm.chooseVersion(t, it) })
+            })
+    }
     LaunchedEffect(Unit) {
         // Al importar una sola playlist, se abre en la biblioteca.
         vm.imported.collect { id ->
@@ -112,14 +188,24 @@ fun App(vm: MainViewModel, intents: MutableStateFlow<Intent?>) {
             libPage = if (id.isEmpty()) LibPage.Home else LibPage.Saved(id)
         }
     }
-    val snackbar = remember { SnackbarHostState() }
-    val actions = remember(vm) { TrackActions(vm) { addTracks = it } }
 
     // ------------------------------------------------------------------ permisos
-    var hasAudio by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED)
+    fun audioGranted() = ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED
+    var hasAudio by remember { mutableStateOf(audioGranted()) }
+    LifecycleResumeEffect(Unit) {  // al volver de los ajustes del sistema
+        hasAudio = audioGranted()
+        onPauseOrDispose { }
     }
-    val audioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasAudio = it }
+    val audioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasAudio = granted
+        // Denegado para siempre: Android ya no pregunta, solo se puede cambiar en los ajustes.
+        if (!granted && context is Activity && !ActivityCompat.shouldShowRequestPermissionRationale(context, audioPermission)) {
+            runCatching {
+                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+            }
+            vm.toast("Activa «Música y audio» en Permisos")
+        }
+    }
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {
         // Android 13+: sin este permiso no se ve la notificación con los controles.
@@ -129,13 +215,13 @@ fun App(vm: MainViewModel, intents: MutableStateFlow<Intent?>) {
     }
 
     // ------------------------------------------------------------------ importar / exportar
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         scope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri)!!.use { it.write(vm.library.exportJson().toByteArray()) }
+                    // "wt": si se elige un archivo que ya existía, que no quede su final pegado detrás.
+                    context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(vm.library.exportJson().toByteArray()) }
                 }
             }.onSuccess { vm.toast("Playlists exportadas") }.onFailure { vm.toast("No se pudo exportar") }
         }
@@ -144,10 +230,16 @@ fun App(vm: MainViewModel, intents: MutableStateFlow<Intent?>) {
         uri ?: return@rememberLauncherForActivityResult
         scope.launch {
             runCatching {
-                val text = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)!!.use { it.reader().readText() } }
-                vm.library.importJson(text)
-            }.onSuccess { vm.toast("$it playlist${if (it == 1) "" else "s"} importada${if (it == 1) "" else "s"}") }
-                .onFailure { vm.toast(it.message ?: "No se pudo importar") }
+                withContext(Dispatchers.IO) {
+                    vm.library.importJson(context.contentResolver.openInputStream(uri)!!.use { it.reader().readText() })
+                }
+            }.onSuccess {
+                vm.toast(when (it) {
+                    0 -> "No había playlists nuevas en ese archivo"
+                    1 -> "1 playlist importada"
+                    else -> "$it playlists importadas"
+                })
+            }.onFailure { vm.toast(it.message ?: "No se pudo importar") }
         }
     }
 
@@ -157,122 +249,200 @@ fun App(vm: MainViewModel, intents: MutableStateFlow<Intent?>) {
         val intent = pending ?: return@LaunchedEffect
         intents.value = null
         when (intent.action) {
-            MainActivity.ACTION_OPEN_PLAYER -> expanded = true
-            MainActivity.ACTION_OPEN_DOWNLOADS -> { tab = Tab.LIBRARY; libPage = LibPage.Downloads; expanded = false }
+            MainActivity.ACTION_OPEN_PLAYER -> { overlay.dismiss(); expanded = true }
+            MainActivity.ACTION_OPEN_DOWNLOADS -> { overlay.dismiss(); tab = Tab.LIBRARY; libPage = LibPage.Downloads; expanded = false }
             else -> sharedText(intent)?.let {
+                overlay.dismiss()
                 tab = Tab.SEARCH; expanded = false
                 vm.submit(it)
             }
         }
     }
 
-    LaunchedEffect(Unit) { vm.toasts.collect { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(it) } }
+    LaunchedEffect(Unit) {
+        vm.toasts.collect {
+            snackbar.currentSnackbarData?.dismiss()
+            launch { snackbar.showSnackbar(it, duration = if (it.length > 70) SnackbarDuration.Long else SnackbarDuration.Short) }
+        }
+    }
 
-    BackHandler(enabled = expanded) { expanded = false }
-    BackHandler(enabled = !expanded && tab == Tab.LIBRARY && libPage != LibPage.Home) { libPage = LibPage.Home }
-    BackHandler(enabled = !expanded && tab != Tab.SEARCH && !(tab == Tab.LIBRARY && libPage != LibPage.Home)) { tab = Tab.SEARCH }
+    // El último que se declara manda: primero las pestañas, luego la página y por último el reproductor.
+    BackHandler(enabled = tab != Tab.SEARCH) { tab = Tab.SEARCH }
+    BackHandler(enabled = tab == Tab.LIBRARY && libPage != LibPage.Home) { libPage = LibPage.Home }
 
-    Box(Modifier.fillMaxSize().background(c.bg)) {
-        Scaffold(
-            containerColor = c.bg,
-            snackbarHost = {
-                SnackbarHost(snackbar) { Snackbar(it, containerColor = c.text, contentColor = c.bg) }
-            },
-            bottomBar = {
-                Column {
-                    MiniPlayer(ui, vm.player) { expanded = true }
-                    NavigationBar(containerColor = c.side, tonalElevation = androidx.compose.ui.unit.Dp(0f)) {
-                        Tab.entries.forEach { t ->
-                            NavigationBarItem(
-                                selected = tab == t,
-                                onClick = {
-                                    if (tab == t && t == Tab.LIBRARY) libPage = LibPage.Home
-                                    tab = t
-                                },
-                                icon = {
-                                    Icon(when (t) {
-                                        Tab.SEARCH -> Icons.Rounded.Search
-                                        Tab.LIBRARY -> Icons.Rounded.LibraryMusic
-                                        Tab.QUEUE -> Icons.AutoMirrored.Rounded.QueueMusic
-                                    }, contentDescription = t.label)
-                                },
-                                label = { Text(t.label, fontWeight = FontWeight.SemiBold) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = c.text, selectedTextColor = c.text, indicatorColor = c.selected,
-                                    unselectedIconColor = c.muted, unselectedTextColor = c.muted,
-                                ),
-                            )
+    // ------------------------------------------------------------------ dibujo
+    val ambient = rememberLayerBackdrop()   // fondo
+    val screen = rememberLayerBackdrop()    // fondo + pantalla: lo ven las barras de abajo
+    val everything = rememberLayerBackdrop()  // todo: lo ven las hojas y los avisos
+    val density = LocalDensity.current
+    var barsHeight by remember { mutableIntStateOf(0) }
+    val top = WindowInsets.statusBars.union(WindowInsets.displayCutout).asPaddingValues().calculateTopPadding()
+    val padding = PaddingValues(top = top, bottom = with(density) { barsHeight.toDp() } + 8.dp)
+    val typing = WindowInsets.isImeVisible && overlay.current == null
+    val isDownloaded: (Track) -> Boolean = remember(downloads) { { vm.library.isDownloaded(it) } }
+
+    CompositionLocalProvider(LocalOverlay provides overlay, LocalIsDownloaded provides isDownloaded) {
+        Box(Modifier.fillMaxSize().background(c.bg)) {
+            Box(
+                Modifier.fillMaxSize()
+                    .then(if (overlay.current != null || snackbar.currentSnackbarData != null) Modifier.backdropSource(everything) else Modifier)
+                    .then(if (overlay.current != null) Modifier.clearAndSetSemantics { } else Modifier),  // con una hoja abierta, TalkBack solo la lee a ella
+            ) {
+                Box(
+                    Modifier.fillMaxSize().backdropSource(screen)
+                        .then(if (expanded && ui.current != null) Modifier.clearAndSetSemantics { } else Modifier),
+                ) {
+                    Ambient(ui.current?.cover, Modifier.backdropSource(ambient))
+                    CompositionLocalProvider(LocalBackdrop provides ambient, LocalScreenPadding provides padding) {
+                        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal))) {
+                            Screens(vm, tab, libPage, actions, ui, hasAudio, open = { libPage = it },
+                            requestAudio = { audioLauncher.launch(audioPermission) },
+                            onNewPlaylist = { newPlaylist(emptyList()) },
+                            onImport = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                            onExport = {
+                                if (vm.library.playlists.value.isEmpty()) vm.toast("No hay playlists que exportar")
+                                else exportLauncher.launch("playlists.json")
+                            },
+                            onImportSpotify = {
+                                overlay.input("Importar de Spotify", clipboardLink(context), "Importar",
+                                    hint = "Enlace de una playlist, un álbum o un perfil. De un perfil se importan sus playlists públicas.",
+                                    placeholder = "https://open.spotify.com/…") {
+                                    if (isSpotifyLink(it)) vm.importSpotify(it) else vm.toast("Eso no es un enlace de Spotify")
+                                }
+                            })
                         }
                     }
                 }
-            },
-        ) { padding ->
-            Box(Modifier.padding(padding).fillMaxSize()) {
-                when (tab) {
-                    Tab.SEARCH -> SearchScreen(vm, actions, ui)
-                    Tab.QUEUE -> QueueScreen(vm, actions, ui)
-                    Tab.LIBRARY -> when (val p = libPage) {
-                        LibPage.Home -> LibraryHome(vm, { libPage = it }, { newPlaylistFor = emptyList() },
-                            { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                            { exportLauncher.launch("playlists.json") },
-                            {
-                                val clip = (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
-                                    .primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                                spotifyImport = Py.extractLink(clip)?.takeIf { isSpotifyLink(it) }.orEmpty()
-                            })
-                        LibPage.Local -> LocalScreen(vm, actions, ui, hasAudio, { audioLauncher.launch(audioPermission) }) { libPage = LibPage.Home }
-                        LibPage.Downloads -> DownloadsScreen { libPage = LibPage.Home }
-                        LibPage.Settings -> SettingsScreen(vm) { libPage = LibPage.Home }
-                        is LibPage.Saved -> SavedPlaylistScreen(vm, actions, p.id, ui) { libPage = LibPage.Home }
+                CompositionLocalProvider(LocalBackdrop provides screen) {
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .then(if (expanded && ui.current != null) Modifier.clearAndSetSemantics { } else Modifier)) {
+                        // El contenido se funde con el fondo detrás de las barras.
+                        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(with(density) { barsHeight.toDp() } + 24.dp)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, c.bg.copy(alpha = 0.72f)))))
+                        BottomBars(vm, ui, tab, hidden = typing, modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { barsHeight = it.height },
+                            onExpand = { expanded = true }) {
+                            if (tab == it && it == Tab.LIBRARY) libPage = LibPage.Home
+                            tab = it
+                        }
+                    }
+                }
+                AnimatedVisibility(
+                    visible = expanded && ui.current != null,
+                    enter = slideInVertically(spring(dampingRatio = 0.9f, stiffness = 380f)) { it },
+                    exit = slideOutVertically(tween(260)) { it },
+                ) {
+                    BackHandler { expanded = false }
+                    FullPlayer(ui, vm.player, onCollapse = { expanded = false }, onQueue = { expanded = false; tab = Tab.QUEUE }) {
+                        ui.current?.let { t -> overlay.menu(t.title, t.displayArtist, t.cover, actions = actions.common(t, queueing = false)) }
                     }
                 }
             }
-        }
-        AnimatedVisibility(
-            visible = expanded && ui.current != null,
-            enter = slideInVertically { it },
-            exit = slideOutVertically { it },
-        ) {
-            FullPlayer(ui, vm.player, onCollapse = { expanded = false }, onQueue = { expanded = false; tab = Tab.QUEUE })
+            CompositionLocalProvider(LocalBackdrop provides everything) {
+                OverlayHost(overlay)
+                Toasts(snackbar, Modifier.align(Alignment.BottomCenter).imePadding()
+                    .padding(bottom = if (expanded || typing) 28.dp else with(density) { barsHeight.toDp() } + 10.dp))
+            }
         }
     }
+}
 
-    // ------------------------------------------------------------------ diálogos
-    addTracks?.let { tracks ->
-        val playlists by vm.library.playlists.collectAsState()
-        AlertDialog(
-            onDismissRequest = { addTracks = null },
-            title = { Text("Añadir a playlist") },
-            text = {
-                LazyColumn {
-                    item {
-                        TextButton(onClick = { newPlaylistFor = tracks; addTracks = null }) { Text("+ Nueva playlist", color = c.accent) }
-                    }
-                    items(playlists.filterNot { it.isFolder }, key = { it.id }) { p ->
-                        TextButton(onClick = { vm.addToPlaylist(p.id, tracks); addTracks = null }) {
-                            Text(p.name, color = c.text)
-                        }
-                    }
+private fun clipboardLink(context: android.content.Context): String {
+    val clip = (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+        .primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+    return spotifyLinkIn(clip).orEmpty()
+}
+
+@Composable
+private fun Screens(
+    vm: MainViewModel, tab: Tab, libPage: LibPage, actions: TrackActions, ui: PlayerUi, hasAudio: Boolean,
+    open: (LibPage) -> Unit, requestAudio: () -> Unit, onNewPlaylist: () -> Unit, onImport: () -> Unit,
+    onExport: () -> Unit, onImportSpotify: () -> Unit,
+) {
+    val saved = rememberSaveableStateHolder()  // cada pantalla recuerda por dónde iba
+    val home = { open(LibPage.Home) }
+    AnimatedContent(
+        tab to (if (tab == Tab.LIBRARY) libPage else LibPage.Home),
+        transitionSpec = { fadeIn(tween(200, 40)) + scaleIn(tween(240), initialScale = 0.98f) togetherWith fadeOut(tween(110)) },
+        contentKey = { (t, p) -> "$t/${p.route}" }, label = "screen",
+    ) { (t, page) ->
+        saved.SaveableStateProvider("$t/${page.route}") {
+            when (t) {
+                Tab.SEARCH -> SearchScreen(vm, actions, ui)
+                Tab.QUEUE -> QueueScreen(vm, actions, ui)
+                Tab.LIBRARY -> when (page) {
+                    LibPage.Home -> LibraryHome(vm, open, onNewPlaylist, onImport, onExport, onImportSpotify)
+                    LibPage.Local -> LocalScreen(vm, actions, ui, hasAudio, requestAudio, home)
+                    LibPage.Downloads -> DownloadsScreen(home)
+                    LibPage.Settings -> SettingsScreen(vm, home)
+                    is LibPage.Saved -> SavedPlaylistScreen(vm, actions, page.id, ui, home)
                 }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = { addTracks = null }) { Text("Cancelar") } },
-            containerColor = c.selected,
-        )
-    }
-    spotifyImport?.let { initial ->
-        TextInputDialog(
-            "Importar de Spotify", initial, "Importar", { spotifyImport = null },
-            hint = "Enlace de una playlist, un álbum o un perfil. Con un perfil se importan todas sus playlists públicas.",
-            placeholder = "https://open.spotify.com/…",
-        ) {
-            spotifyImport = null
-            if (isSpotifyLink(it)) vm.importSpotify(it) else vm.toast("Eso no es un enlace de Spotify")
+            }
         }
     }
-    newPlaylistFor?.let { tracks ->
-        TextInputDialog("Nueva playlist", "", "Crear", { newPlaylistFor = null }) {
-            vm.newPlaylist(it, tracks); newPlaylistFor = null
+}
+
+/** Minirreproductor y pestañas, flotando. En horizontal se ponen en la misma fila. */
+@Composable
+private fun BottomBars(
+    vm: MainViewModel, ui: PlayerUi, tab: Tab, hidden: Boolean, modifier: Modifier, onExpand: () -> Unit, onTab: (Tab) -> Unit,
+) {
+    val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)
+        .union(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+    AnimatedVisibility(!hidden, modifier, enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut(tween(90))) {
+        BoxWithConstraints(Modifier.fillMaxWidth().windowInsetsPadding(insets).padding(horizontal = 14.dp).padding(top = 8.dp, bottom = 8.dp),
+            contentAlignment = Alignment.BottomCenter) {
+            if (maxWidth > 600.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (ui.current != null) MiniPlayer(ui, vm.player, onExpand, Modifier.weight(1f, fill = false).widthIn(max = 460.dp))
+                    TabBar(tab, onTab, Modifier.width(320.dp))
+                }
+            } else {
+                Column(Modifier.widthIn(max = 480.dp)) {
+                    AnimatedVisibility(ui.current != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                        Column { MiniPlayer(ui, vm.player, onExpand); Spacer(Modifier.height(10.dp)) }
+                    }
+                    TabBar(tab, onTab)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabBar(selected: Tab, onTab: (Tab) -> Unit, modifier: Modifier = Modifier) {
+    val c = LocalBs.current
+    val shape = RoundedCornerShape(50)
+    BoxWithConstraints(modifier.fillMaxWidth().height(62.dp).glass(shape).padding(5.dp)) {
+        val cell = maxWidth / Tab.entries.size
+        // La gota que marca la pestaña se estira hacia donde va.
+        val pos by animateFloatAsState(selected.ordinal.toFloat(), spring(dampingRatio = 0.68f, stiffness = 380f), label = "tab")
+        val stretch = kotlin.math.abs(pos - selected.ordinal).coerceAtMost(1f)
+        Box(Modifier.offset { androidx.compose.ui.unit.IntOffset((cell.toPx() * pos).toInt(), 0) }.width(cell).fillMaxHeight()
+            .graphicsLayer { scaleX = 1f + stretch * 0.12f; scaleY = 1f - stretch * 0.1f }
+            .clip(shape).background(c.text.copy(alpha = if (c.dark) 0.13f else 0.08f)))
+        Row(Modifier.fillMaxSize().selectableGroup()) {
+            Tab.entries.forEach { t ->
+                val on = t == selected
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().clip(shape)
+                        .selectable(on, remember { MutableInteractionSource() }, indication = null, role = Role.Tab) { onTab(t) },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(t.icon, null, tint = if (on) c.accent else c.text, modifier = Modifier.size(24.dp))
+                    Text(t.label, color = if (on) c.accent else c.text, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Toasts(state: SnackbarHostState, modifier: Modifier) {
+    val c = LocalBs.current
+    SnackbarHost(state, modifier.padding(horizontal = 16.dp)) { data ->
+        Box(Modifier.widthIn(max = 480.dp).glass(RoundedCornerShape(26.dp), GlassLevel.Sheet)
+            .semantics { liveRegion = LiveRegionMode.Polite }.padding(horizontal = 20.dp, vertical = 14.dp)) {
+            Text(data.visuals.message, color = c.text, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium)
         }
     }
 }

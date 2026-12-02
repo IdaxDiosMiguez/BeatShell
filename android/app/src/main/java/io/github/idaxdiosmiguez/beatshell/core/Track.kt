@@ -106,11 +106,11 @@ data class Track(
         fun newUid(): String = UUID.randomUUID().toString().replace("-", "").take(12)
 
         fun fromJson(o: JSONObject): Track = Track(
-            title = o.optString("title", "Sin título"),
-            artist = o.optString("artist", ""),
-            album = o.optString("album", ""),
-            duration = if (o.has("duration") && !o.isNull("duration")) o.optDouble("duration") else null,
-            source = o.optString("source", YOUTUBE),
+            title = o.optStringOrNull("title") ?: "Sin título",
+            artist = o.optStringOrNull("artist") ?: "",
+            album = o.optStringOrNull("album") ?: "",
+            duration = o.optDouble("duration").takeIf { it.isFinite() && it > 0 },
+            source = o.optStringOrNull("source") ?: YOUTUBE,
             path = o.optStringOrNull("path"),
             url = o.optStringOrNull("url"),
             spotifyUri = o.optStringOrNull("spotify_uri"),
@@ -145,11 +145,11 @@ data class Collection(
         fun fromJson(s: String): Collection {
             val o = JSONObject(s)
             return Collection(
-                name = o.optString("name"),
+                name = o.optStringOrNull("name") ?: "Sin título",
                 tracks = Track.listFromJson(o.optJSONArray("tracks")),
                 kind = o.optString("kind", "search"),
                 source = o.optString("source", YOUTUBE),
-                owner = o.optString("owner", ""),
+                owner = o.optStringOrNull("owner") ?: "",
                 thumb = o.optStringOrNull("thumb"),
                 url = o.optStringOrNull("url"),
             )

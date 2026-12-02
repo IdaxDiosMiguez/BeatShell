@@ -10,13 +10,20 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Objeto que Python llama durante las descargas (`progress.update(fraccion, texto)`). */
 fun interface PyProgress {
     fun update(fraction: Float, label: String)
 }
 
-class BeatShellError(message: String, val network: Boolean = false) : Exception(message)
+class BeatShellError(
+    message: String,
+    /** Sin conexión. */
+    val network: Boolean = false,
+    /** YouTube limita esta red: no es culpa de la canción ni sirve insistir. */
+    val blocked: Boolean = false,
+) : Exception(message)
 
 data class SpotifyProfile(val name: String, val total: Int, val read: Int)
 
@@ -42,12 +49,13 @@ data class StreamInfo(
 object Py {
     private const val TAG = "BeatShellPy"
     private val ready = CompletableDeferred<PyObject>()
+    private val started = AtomicBoolean(false)
     @Volatile var ytdlpVersion: String = "?"
         private set
 
-    /** Arranca Python en segundo plano (desde Application.onCreate). */
+    /** Arranca Python en segundo plano (desde Application.onCreate y, por si acaso, el servicio). */
     fun start(context: Context) {
-        if (ready.isCompleted) return
+        if (!started.compareAndSet(false, true)) return
         val app = context.applicationContext
         Thread({
             try {
@@ -57,10 +65,6 @@ object Py {
                 ready.complete(mod)
             } catch (t: Throwable) {
                 Log.e(TAG, "No se pudo arrancar Python", t)
-                // Si el yt-dlp actualizado desde la app falla, se vuelve al que trae el APK.
-                runCatching {
-                    java.io.File(app.filesDir, "yt-dlp/yt_dlp.whl").delete()
-                }
                 ready.completeExceptionally(t)
             }
         }, "python-init").start()
@@ -80,15 +84,18 @@ object Py {
             return mod.callAttr(fn, *args)?.toString() ?: ""
         } catch (e: PyException) {
             Log.w(TAG, "$fn falló: ${e.message?.lineSequence()?.firstOrNull()}")
-            throw BeatShellError(cleanMessage(e.message), network = e.message.orEmpty().startsWith("ConnectionError"))
+            val raw = e.message.orEmpty()
+            throw BeatShellError(cleanMessage(raw), network = isType(raw, "ConnectionError"), blocked = isType(raw, "BlockedError"))
         }
     }
 
     suspend fun call(fn: String, vararg args: Any?): String = withContext(Dispatchers.IO) { callBlocking(fn, *args) }
 
-    private fun cleanMessage(raw: String?): String {
+    internal fun isType(raw: String, type: String) = raw.substringBefore(':').substringAfterLast('.') == type
+
+    internal fun cleanMessage(raw: String?): String {
         val first = (raw ?: "Error desconocido").lineSequence().first()
-        // "YouTubeError: mensaje" → "mensaje"
+        // "YouTubeError: mensaje" → "mensaje" (a veces con el módulo delante)
         return first.replace(Regex("^[A-Za-z_.]*(Error|Exception): "), "").ifBlank { "Error desconocido" }
     }
 
@@ -132,7 +139,12 @@ object Py {
     }
 
     /** Busca en YouTube la mejor versión de una canción de Spotify. */
-    fun matchBlocking(track: Track): Track = Track.fromJson(callBlocking("match", track.toJson().toString()))
+    fun matchBlocking(track: Track, exclude: String = ""): Track =
+        Track.fromJson(callBlocking("match", track.toJson().toString(), exclude))
+
+    /** Versiones posibles de una canción de Spotify para elegir a mano. */
+    suspend fun matchCandidates(track: Track): List<Track> =
+        Collection.fromJson(call("match_candidates", track.toJson().toString())).tracks
 
     fun downloadBlocking(videoId: String, outBase: String, meta: JSONObject, progress: PyProgress): String =
         callBlocking("download", videoId, outBase, meta.toString(), progress)

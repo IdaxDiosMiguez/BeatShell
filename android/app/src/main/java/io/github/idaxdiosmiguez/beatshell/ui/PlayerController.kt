@@ -5,16 +5,20 @@ import android.content.Context
 import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
+import androidx.annotation.OptIn
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import io.github.idaxdiosmiguez.beatshell.core.Track
+import io.github.idaxdiosmiguez.beatshell.playback.BlockedException
 import io.github.idaxdiosmiguez.beatshell.playback.OfflineException
 import io.github.idaxdiosmiguez.beatshell.playback.PlaybackService
 import io.github.idaxdiosmiguez.beatshell.playback.ResolveException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -33,25 +37,33 @@ data class PlayerUi(
     val queue: List<Track> = emptyList(),
     val isPlaying: Boolean = false,
     val buffering: Boolean = false,
-    val positionMs: Long = 0,
-    val durationMs: Long = 0,
     val shuffle: Boolean = false,
     val repeat: Int = Player.REPEAT_MODE_OFF,
 )
 
+/** Por dónde va la canción. Aparte de [PlayerUi] para no redibujar toda la app dos veces por segundo. */
+data class PlayerProgress(val positionMs: Long = 0, val durationMs: Long = 0) {
+    val fraction: Float get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+}
+
 /** Mando a distancia del servicio de reproducción para la interfaz. */
+@OptIn(UnstableApi::class)
 class PlayerController(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var controller: MediaController? = null
     private val _state = MutableStateFlow(PlayerUi())
     val state: StateFlow<PlayerUi> = _state.asStateFlow()
+    private val _progress = MutableStateFlow(PlayerProgress())
+    val progress: StateFlow<PlayerProgress> = _progress.asStateFlow()
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages
     private val trackCache = HashMap<String, Track>()
 
+    private var connecting: Job? = null
+
     fun connect() {
-        if (controller != null) return
-        scope.launch {
+        if (controller != null || connecting?.isActive == true) return
+        connecting = scope.launch {
             val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
             val c = runCatching { MediaController.Builder(context, token).setListener(SessionListener()).buildAsync().await() }
                 .getOrNull() ?: return@launch
@@ -69,14 +81,15 @@ class PlayerController(private val context: Context) {
             rebuildQueue()
             refresh()
             while (isActive) {
-                if (c.isPlaying) refreshPosition()
+                // Con la app en segundo plano nadie mira la barra de progreso.
+                if (c.isPlaying && _progress.subscriptionCount.value > 0) refreshPosition()
                 delay(500)
             }
         }
     }
 
     fun release() {
-        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        scope.coroutineContext[Job]?.cancel()
         controller?.release()
         controller = null
     }
@@ -87,10 +100,12 @@ class PlayerController(private val context: Context) {
 
     private fun describe(e: PlaybackException): String {
         val chain = generateSequence<Throwable>(e) { it.cause }.toList()
-        chain.firstOrNull { it is ResolveException || it is OfflineException }?.message?.let { return it }
+        chain.firstOrNull { it is ResolveException || it is OfflineException || it is BlockedException }?.message?.let { return it }
         return when (e.errorCode) {
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Sin conexión: no se pudo cargar la canción"
+            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+            PlaybackException.ERROR_CODE_IO_NO_PERMISSION -> "Ese archivo ya no está en el teléfono"
             PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "YouTube rechazó el audio; prueba otra vez"
             else -> "No se pudo reproducir (${e.errorCodeName})"
         }
@@ -119,25 +134,24 @@ class PlayerController(private val context: Context) {
     private fun refresh() {
         val c = controller ?: return
         val idx = c.currentMediaItemIndex
-        val q = _state.value.queue
         _state.value = _state.value.copy(
             connected = true,
             currentIndex = if (c.mediaItemCount == 0) -1 else idx,
             current = c.currentMediaItem?.let(::trackOf),
             isPlaying = c.isPlaying,
             buffering = c.playbackState == Player.STATE_BUFFERING && c.playWhenReady,
-            positionMs = c.currentPosition.coerceAtLeast(0),
-            durationMs = c.duration.takeIf { it > 0 } ?: ((q.getOrNull(idx)?.duration ?: 0.0) * 1000).toLong(),
             shuffle = c.sessionExtras.getBoolean(PlaybackService.EXTRA_SHUFFLE, false),
             repeat = c.repeatMode,
         )
+        refreshPosition()
     }
 
-    private fun refreshPosition() {
+    fun refreshPosition() {
         val c = controller ?: return
-        _state.value = _state.value.copy(
+        _progress.value = PlayerProgress(
             positionMs = c.currentPosition.coerceAtLeast(0),
-            durationMs = c.duration.takeIf { it > 0 } ?: _state.value.durationMs,
+            // Mientras carga todavía no se sabe la duración real: vale la de la búsqueda.
+            durationMs = c.duration.takeIf { it > 0 } ?: ((_state.value.current?.duration ?: 0.0) * 1000).toLong(),
         )
     }
 
@@ -198,22 +212,39 @@ class PlayerController(private val context: Context) {
     }
 
     fun togglePlay() = withController { c ->
-        if (c.isPlaying) c.pause() else {
+        // Mientras carga también tiene que poder pararse.
+        val waiting = c.playbackState == Player.STATE_BUFFERING && c.playWhenReady
+        if (c.isPlaying || waiting) c.pause() else {
+            if (c.mediaItemCount == 0) return@withController
             if (c.playbackState == Player.STATE_ENDED) c.seekTo(0, 0)
             c.prepare()
             c.play()
         }
     }
 
-    fun next() = withController { it.seekToNextMediaItem() }
+    fun next() = withController { it.seekToNextMediaItem(); resumeAfterError(it) }
 
-    fun previous() = withController { it.seekToPrevious() }
+    fun previous() = withController { it.seekToPrevious(); resumeAfterError(it) }
+
+    /** Si la canción anterior se había parado con un error, cambiar de canción vuelve a sonar. */
+    private fun resumeAfterError(c: MediaController) {
+        if (c.playbackState != Player.STATE_IDLE || c.playerError == null) return
+        c.prepare()
+        c.play()
+    }
 
     fun seekTo(ms: Long) = withController { it.seekTo(ms); refreshPosition() }
 
     fun setShuffle(on: Boolean) = withController { c ->
         c.sendCustomCommand(SessionCommand(PlaybackService.CMD_SHUFFLE, Bundle.EMPTY),
             Bundle().apply { putBoolean(PlaybackService.EXTRA_SHUFFLE, on) })
+    }
+
+    /** Vuelve a cargar una canción (porque se ha elegido otra versión) allí donde esté en la cola. */
+    fun reload(track: Track) = withController { c ->
+        trackCache.clear()
+        c.sendCustomCommand(SessionCommand(PlaybackService.CMD_RELOAD, Bundle.EMPTY),
+            Bundle().apply { putString(PlaybackService.EXTRA_KEY, track.key) })
     }
 
     fun toggleShuffle() = setShuffle(!_state.value.shuffle)

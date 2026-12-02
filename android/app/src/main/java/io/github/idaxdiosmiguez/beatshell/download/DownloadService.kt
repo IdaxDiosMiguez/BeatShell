@@ -17,10 +17,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import io.github.idaxdiosmiguez.beatshell.R
+import io.github.idaxdiosmiguez.beatshell.core.BeatShellError
 import io.github.idaxdiosmiguez.beatshell.core.Library
 import io.github.idaxdiosmiguez.beatshell.core.Py
+import io.github.idaxdiosmiguez.beatshell.core.PyProgress
 import io.github.idaxdiosmiguez.beatshell.core.Track
 import io.github.idaxdiosmiguez.beatshell.ui.MainActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 enum class DownloadState { QUEUED, RUNNING, DONE, FAILED }
 
@@ -48,20 +52,43 @@ object Downloads {
     private val _jobs = MutableStateFlow<List<DownloadJob>>(emptyList())
     val jobs: StateFlow<List<DownloadJob>> = _jobs.asStateFlow()
 
+    /** Descargas en marcha que el usuario ha cancelado (se cortan en el siguiente aviso de progreso). */
+    private val cancelled: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** Las de [tracks] que falta descargar: ni locales, ni ya descargadas, ni en marcha. */
+    internal fun pendingOf(tracks: List<Track>, jobs: List<DownloadJob>, downloaded: (Track) -> Boolean): List<Track> {
+        val busy = jobs.filter { it.state == DownloadState.QUEUED || it.state == DownloadState.RUNNING }.map { it.track.key }.toSet()
+        return tracks.filter { !it.isLocal && it.key !in busy && !downloaded(it) }.distinctBy { it.key }
+    }
+
     fun enqueue(context: Context, tracks: List<Track>): Int {
-        val busy = _jobs.value.filter { it.state != DownloadState.DONE }.map { it.track.key }.toSet()
-        val new = tracks.filter { !it.isLocal && it.key !in busy }.distinctBy { it.key }
-            .map { DownloadJob(Track.newUid(), it) }
+        val library = Library.get(context)
+        val new = pendingOf(tracks, _jobs.value) { library.downloaded(it) != null }.map { DownloadJob(Track.newUid(), it) }
         if (new.isEmpty()) return 0
-        _jobs.update { it + new }
-        ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java))
+        val keys = new.map { it.track.key }.toSet()
+        // Si había fallado o se borró el archivo, la entrada vieja de la lista se sustituye.
+        _jobs.update { l -> l.filterNot { it.track.key in keys } + new }
+        start(context)
         return new.size
     }
 
     fun retryFailed(context: Context) {
         _jobs.update { l -> l.map { if (it.state == DownloadState.FAILED) it.copy(state = DownloadState.QUEUED, error = null, progress = 0f, label = "En espera") else it } }
-        ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java))
+        start(context)
     }
+
+    private fun start(context: Context) =
+        ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java))
+
+    fun cancel(id: String) {
+        val job = _jobs.value.firstOrNull { it.id == id } ?: return
+        if (job.state == DownloadState.RUNNING) cancelled += id
+        _jobs.update { l -> l.filterNot { it.id == id } }
+    }
+
+    internal fun isCancelled(id: String) = id in cancelled
+
+    internal fun forgetCancelled(id: String) { cancelled -= id }
 
     fun clearFinished() = _jobs.update { l -> l.filter { it.state == DownloadState.QUEUED || it.state == DownloadState.RUNNING } }
 
@@ -79,9 +106,11 @@ class DownloadService : LifecycleService() {
     private var worker: Job? = null
     private val nm by lazy { getSystemService(NotificationManager::class.java) }
     private var lastNotify = 0L
+    private var lastStartId = 0
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
+        lastStartId = startId
         createChannel()
         ServiceCompat.startForeground(
             this, NOTIF_ID, notification("Preparando descargas…", null),
@@ -89,57 +118,92 @@ class DownloadService : LifecycleService() {
         )
         if (worker?.isActive != true) {
             worker = lifecycleScope.launch {
+                var done = 0
+                var failed = 0
                 while (true) {
                     val job = Downloads.next() ?: break
-                    run(job)
+                    when (run(job)) {
+                        DownloadState.DONE -> done++
+                        DownloadState.FAILED -> failed++
+                        else -> {}
+                    }
                 }
-                val done = Downloads.jobs.value.count { it.state == DownloadState.DONE }
-                val failed = Downloads.jobs.value.count { it.state == DownloadState.FAILED }
                 ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 if (done + failed > 0) {
                     val text = buildString {
                         append("$done descargada${if (done == 1) "" else "s"} en Música/BeatShell")
                         if (failed > 0) append(" · $failed con error")
                     }
+                    Library.get(this@DownloadService).flush()
                     nm.notify(NOTIF_DONE_ID, NotificationCompat.Builder(this@DownloadService, CHANNEL)
                         .setSmallIcon(R.drawable.ic_stat_beatshell).setContentTitle("Descargas terminadas")
                         .setContentText(text).setContentIntent(openApp()).setAutoCancel(true).build())
                 }
-                stopSelf()
+                // Con el id: si acaba de llegar otra descarga, el servicio sigue vivo para atenderla.
+                stopSelf(lastStartId)
             }
         }
         return START_NOT_STICKY
     }
 
-    private suspend fun run(job: DownloadJob) {
+    /** Android 15+ corta los servicios de descarga a las 6 h: hay que parar o cierra la app. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        worker?.cancel()
+        Downloads.jobs.value.filter { it.state == DownloadState.QUEUED || it.state == DownloadState.RUNNING }.forEach { j ->
+            Downloads.set(j.id) { it.copy(state = DownloadState.FAILED, label = "Error", error = "Android ha parado las descargas: reintenta") }
+        }
+        stopSelf()
+    }
+
+    private suspend fun run(job: DownloadJob): DownloadState {
         Downloads.set(job.id) { it.copy(state = DownloadState.RUNNING, label = "Buscando", progress = 0f) }
         val t = job.track
+        val tmpDir = File(cacheDir, "downloads").apply { mkdirs() }
         try {
             withContext(Dispatchers.IO) {
                 val library = Library.get(this@DownloadService)
-                val vid = t.videoId ?: library.match(t.key)?.videoId ?: Py.matchBlocking(t).also {
+                var vid = t.videoId ?: library.match(t.key)?.videoId ?: Py.matchBlocking(t).also {
                     library.putMatch(t.key, it)
                 }.videoId ?: error("No se encontró en YouTube")
-                val tmpDir = File(cacheDir, "downloads").apply { mkdirs() }
                 val base = File(tmpDir, job.id).absolutePath
                 val meta = JSONObject().apply {
                     put("title", t.title); put("artist", t.artist); put("album", t.album)
                     t.thumb?.takeIf { it.startsWith("http") && !it.contains("ytimg") }?.let { put("cover", it) }
                 }
-                val path = Py.downloadBlocking(vid, base, meta) { fraction, label ->
+                val progress = PyProgress { fraction, label ->
+                    if (Downloads.isCancelled(job.id)) error("Cancelada")  // sube por Python y corta la descarga
                     Downloads.set(job.id) { it.copy(progress = fraction, label = label) }
                     notifyProgress(t, fraction)
                 }
-                publish(File(path), t)
+                val path = try {
+                    Py.downloadBlocking(vid, base, meta, progress)
+                } catch (e: BeatShellError) {
+                    // El vídeo emparejado ya no está disponible: se prueba con otro, una vez.
+                    if (t.videoId != null || e.network || e.blocked || Downloads.isCancelled(job.id)) throw e
+                    val other = runCatching { Py.matchBlocking(t, exclude = vid) }.getOrNull() ?: throw e
+                    library.putMatch(t.key, other)
+                    vid = other.videoId ?: throw e
+                    Py.downloadBlocking(vid, base, meta, progress)
+                }
+                if (Downloads.isCancelled(job.id)) error("Cancelada")
+                library.putDownload(t, publish(File(path), t))
             }
             Downloads.set(job.id) { it.copy(state = DownloadState.DONE, progress = 1f, label = "Descargada") }
+            return DownloadState.DONE
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Downloads.set(job.id) { it.copy(state = DownloadState.FAILED, label = "Error", error = e.message) }
+            if (Downloads.isCancelled(job.id)) return DownloadState.QUEUED
+            Downloads.set(job.id) { it.copy(state = DownloadState.FAILED, label = "Error", error = e.message ?: "No se pudo descargar") }
+            return DownloadState.FAILED
+        } finally {
+            Downloads.forgetCancelled(job.id)
+            tmpDir.listFiles { f -> f.name.startsWith(job.id) }?.forEach { it.delete() }  // restos a medias
         }
     }
 
-    /** Mueve el archivo a la carpeta pública Música/BeatShell. */
-    private fun publish(file: File, t: Track) {
+    /** Mueve el archivo a la carpeta pública Música/BeatShell. Devuelve su URI. */
+    private fun publish(file: File, t: Track): String {
         val name = safeName(if (t.artist.isNotBlank()) "${t.artist} - ${t.title}" else t.title) + ".m4a"
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -151,23 +215,28 @@ class DownloadService : LifecycleService() {
                 }
                 val coll = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
                 val uri = contentResolver.insert(coll, values) ?: error("No se pudo guardar el archivo")
-                contentResolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
-                values.clear()
-                values.put(MediaStore.Audio.Media.IS_PENDING, 0)
-                contentResolver.update(uri, values, null, null)
+                try {
+                    contentResolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
+                    values.clear()
+                    values.put(MediaStore.Audio.Media.IS_PENDING, 0)
+                    contentResolver.update(uri, values, null, null)
+                } catch (e: Exception) {
+                    contentResolver.delete(uri, null, null)  // sin espacio, por ejemplo: no dejar medio archivo
+                    throw e
+                }
+                return uri.toString()
             } else {
                 // Android 9 o anterior: carpeta de música propia de la app (sin permisos extra).
                 val dir = File(getExternalFilesDir(Environment.DIRECTORY_MUSIC), "BeatShell").apply { mkdirs() }
                 val dest = File(dir, name)
                 file.copyTo(dest, overwrite = true)
                 MediaScannerConnection.scanFile(this, arrayOf(dest.absolutePath), arrayOf("audio/mp4"), null)
+                return "file://${dest.absolutePath}"
             }
         } finally {
             file.delete()
         }
     }
-
-    private fun safeName(s: String) = s.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trim().take(120)
 
     private fun notifyProgress(t: Track, fraction: Float) {
         val now = System.currentTimeMillis()
@@ -198,6 +267,10 @@ class DownloadService : LifecycleService() {
     }
 
     companion object {
+        /** Nombre de archivo válido en cualquier tarjeta (FAT incluida) y sin empezar por punto (oculto). */
+        internal fun safeName(s: String): String =
+            s.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trim().trimStart('.').take(120).trim().ifEmpty { "Canción" }
+
         private const val CHANNEL = "downloads"
         private const val NOTIF_ID = 2001
         private const val NOTIF_DONE_ID = 2002

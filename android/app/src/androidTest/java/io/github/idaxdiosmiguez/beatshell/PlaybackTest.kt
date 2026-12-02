@@ -1,0 +1,215 @@
+package io.github.idaxdiosmiguez.beatshell
+
+import androidx.media3.common.Player
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.idaxdiosmiguez.beatshell.core.Library
+import io.github.idaxdiosmiguez.beatshell.core.Session
+import io.github.idaxdiosmiguez.beatshell.core.Track
+import io.github.idaxdiosmiguez.beatshell.ui.PlayerController
+import io.github.idaxdiosmiguez.beatshell.ui.PlayerUi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.concurrent.CopyOnWriteArrayList
+
+/** El servicio de reproducción de verdad, manejado como lo hace la interfaz. Sin red. */
+@RunWith(AndroidJUnit4::class)
+class PlaybackTest {
+    private lateinit var player: PlayerController
+    private val scope = CoroutineScope(Dispatchers.Default)
+    private val messages = CopyOnWriteArrayList<String>()
+    private val ui: PlayerUi get() = player.state.value
+    private val names get() = ui.queue.joinToString("") { it.title }
+    private fun songs(s: String, seconds: Int = 30) = s.map { localTrack(it.toString(), seconds) }
+
+    private fun play(s: String, start: Int = 0, seconds: Int = 30) {
+        onMain { player.playList(songs(s, seconds), start) }
+        waitUntil("suena ${s[start]}") { ui.isPlaying && ui.current?.title == s[start].toString() && ui.queue.size == s.length }
+    }
+
+    @Before fun connect() {
+        resetPlayer()
+        onMain { player = PlayerController(appContext).apply { connect() } }
+        waitUntil("conectado") { ui.connected }
+        scope.launch { player.messages.collect { messages += it } }
+        scope.launch { player.progress.collect { } }
+    }
+
+    @After fun release() {
+        scope.cancel()
+        onMain { player.withEmptyQueue(); player.release() }
+    }
+
+    private fun PlayerController.withEmptyQueue() { clearQueue(); remove(0) }
+
+    @Test fun reproducir_pausar_y_seguir() {
+        play("AB")
+        onMain { player.togglePlay() }
+        waitUntil("pausa") { !ui.isPlaying }
+        onMain { player.togglePlay() }
+        waitUntil("sigue") { ui.isPlaying }
+        waitUntil("avanza el tiempo") { player.progress.value.positionMs > 900 }
+        assertEquals(30_000.0, player.progress.value.durationMs.toDouble(), 200.0)
+    }
+
+    @Test fun siguiente_y_anterior() {
+        play("ABC")
+        onMain { player.next() }
+        waitUntil("B") { ui.current?.title == "B" }
+        onMain { player.next() }
+        waitUntil("C") { ui.current?.title == "C" && ui.currentIndex == 2 }
+        onMain { player.next() }  // es la última: se queda
+        onMain { player.previous() }
+        waitUntil("vuelve a B") { ui.current?.title == "B" }
+    }
+
+    @Test fun anterior_a_mitad_de_cancion_la_reinicia() {
+        play("AB", 1)
+        onMain { player.seekTo(12_000) }
+        waitUntil("12 s") { player.progress.value.positionMs >= 12_000 }
+        onMain { player.previous() }
+        waitUntil("al principio") { player.progress.value.positionMs < 3_000 }
+        assertEquals("B", ui.current?.title)
+    }
+
+    @Test fun buscar_dentro_de_la_cancion() {
+        play("A")
+        onMain { player.seekTo(20_000) }
+        waitUntil("20 s y sonando") { ui.isPlaying && player.progress.value.positionMs in 20_000..24_000 }
+    }
+
+    @Test fun al_acabar_una_empieza_la_siguiente() {
+        play("AB", seconds = 2)
+        waitUntil("pasa sola a B") { ui.current?.title == "B" }
+        waitUntil("se acaba la cola") { !ui.isPlaying }
+        onMain { player.togglePlay() }  // play con la cola acabada: desde el principio
+        waitUntil("vuelve a empezar") { ui.isPlaying && ui.current?.title == "A" }
+    }
+
+    @Test fun repetir_todo_y_repetir_una() {
+        play("AB", 1, seconds = 2)
+        onMain { player.cycleRepeat() }
+        waitUntil("repetir todo") { ui.repeat == Player.REPEAT_MODE_ALL }
+        waitUntil("da la vuelta a A") { ui.current?.title == "A" }
+        onMain { player.cycleRepeat() }
+        waitUntil("repetir una") { ui.repeat == Player.REPEAT_MODE_ONE }
+        Thread.sleep(3_500)
+        assertEquals("A", ui.current?.title)
+        assertTrue(ui.isPlaying)
+    }
+
+    @Test fun anadir_a_continuacion_y_al_final() {
+        play("AB")
+        onMain { player.enqueue(songs("X"), next = true) }
+        waitUntil("AXB") { names == "AXB" }
+        onMain { player.enqueue(songs("YZ"), next = false) }
+        waitUntil("AXBYZ") { names == "AXBYZ" }
+        assertEquals("A", ui.current?.title)
+    }
+
+    @Test fun anadir_con_la_cola_vacia_empieza_a_sonar() {
+        onMain { player.enqueue(songs("AB"), next = false) }
+        waitUntil("suena A") { ui.isPlaying && ui.current?.title == "A" }
+    }
+
+    @Test fun tocar_un_resultado_suena_ya_sin_perder_la_cola() {
+        play("AB")
+        onMain { player.playNow(songs("X")[0]) }
+        waitUntil("suena X") { ui.isPlaying && ui.current?.title == "X" && names == "AXB" }
+    }
+
+    @Test fun saltar_mover_quitar_y_vaciar() {
+        play("ABCD")
+        onMain { player.jump(2) }
+        waitUntil("C") { ui.isPlaying && ui.current?.title == "C" }
+        onMain { player.move(3, 0) }
+        waitUntil("DABC") { names == "DABC" && ui.currentIndex == 3 }
+        onMain { player.move(0, 9) }  // fuera de rango: nada
+        onMain { player.remove(1) }
+        waitUntil("DBC") { names == "DBC" && ui.currentIndex == 2 }
+        onMain { player.clearQueue() }
+        waitUntil("solo la que suena") { names == "C" && ui.isPlaying }
+        onMain { player.remove(0) }
+        waitUntil("cola vacía") { ui.current == null && ui.currentIndex == -1 }
+        onMain { player.togglePlay(); player.next(); player.previous() }  // sin cola no rompe
+    }
+
+    @Test fun aleatorio_no_corta_y_al_quitarlo_vuelve_el_orden() {
+        val abc = "ABCDEFGHIJ"
+        play(abc, 2)
+        val uid = ui.current!!.uid
+        onMain { player.toggleShuffle() }
+        waitUntil("aleatorio") { ui.shuffle && names != abc }
+        assertEquals(uid, ui.current?.uid)
+        assertEquals("ABC", names.take(3))  // lo que ya ha sonado no se toca
+        assertEquals(abc.toList(), names.toList().sorted())
+        onMain { player.enqueue(songs("X"), next = true) }
+        waitUntil("X a continuación") { names[3] == 'X' }
+        onMain { player.toggleShuffle() }
+        waitUntil("orden original") { !ui.shuffle && names == abc + "X" }
+        assertEquals(uid, ui.current?.uid)
+        assertTrue(ui.isPlaying)
+    }
+
+    @Test fun reproducir_una_lista_en_aleatorio() {
+        onMain { player.shuffleList(songs("ABCDEFGH")) }
+        waitUntil("suena") { ui.isPlaying && ui.shuffle && ui.queue.size == 8 && ui.currentIndex == 0 }
+        onMain { player.toggleShuffle() }
+        waitUntil("ordenada") { names == "ABCDEFGH" }
+    }
+
+    @Test fun la_cola_se_guarda_para_la_proxima_vez() {
+        play("ABC", 1)
+        onMain { player.seekTo(9_000) }
+        onMain { player.toggleShuffle() }
+        waitUntil("aleatorio") { ui.shuffle }
+        onMain { player.togglePlay() }
+        waitUntil("guardada") {
+            Session.load(appContext)?.let { s ->
+                s.tracks.size == 3 && s.tracks[s.index].title == "B" && s.positionMs >= 9_000 && s.shuffle && s.order?.size == 3
+            } == true
+        }
+    }
+
+    @Test fun mientras_suena_se_guarda_por_donde_va() {
+        play("A")
+        waitUntil("guarda la posición sola", 15_000) { (Session.load(appContext)?.positionMs ?: 0) > 8_000 }
+    }
+
+    @Test fun un_archivo_que_ya_no_esta_lo_explica() {
+        onMain { player.playList(listOf(Track("Rota", path = "file:///no/existe.mp3"))) }
+        waitUntil("mensaje") { messages.isNotEmpty() }
+        assertEquals("Ese archivo ya no está en el teléfono", messages.last())
+        assertFalse(ui.isPlaying)
+        play("A")  // y después se puede seguir usando
+    }
+
+    @Test fun tras_un_error_siguiente_vuelve_a_sonar() {
+        onMain { player.playList(listOf(Track("Rota", path = "file:///no/existe.mp3"), localTrack("B"))) }
+        waitUntil("mensaje") { messages.isNotEmpty() }
+        onMain { player.next() }
+        waitUntil("suena B") { ui.isPlaying && ui.current?.title == "B" }
+    }
+
+    @Test fun una_cancion_descargada_suena_sin_tocar_internet() {
+        val lib = Library.get(appContext)
+        // Vídeo y pista de Spotify que no existen: si se usara la red, fallaría.
+        val yt = Track("YT", url = "https://www.youtube.com/watch?v=zzzzzzzzzzz")
+        val sp = Track("SP", source = "spotify", spotifyUri = "spotify:track:noexiste")
+        lib.putDownload(yt, "file://${tone("dl1", 5)}")
+        lib.putDownload(sp, "file://${tone("dl2", 5)}")
+        onMain { player.playList(listOf(yt, sp)) }
+        waitUntil("suena la de YouTube") { ui.isPlaying && ui.current?.title == "YT" && player.progress.value.positionMs > 300 }
+        onMain { player.seekTo(4_000) }
+        waitUntil("pasa a la de Spotify") { ui.isPlaying && ui.current?.title == "SP" && player.progress.value.positionMs > 300 }
+        assertTrue(messages.isEmpty())
+    }
+}

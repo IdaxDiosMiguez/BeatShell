@@ -606,7 +606,8 @@ def import_m3u(path: str | Path) -> tuple[str, list[Track], int]:
 class MatchCache:
     """Recuerda qué vídeo de YouTube corresponde a cada canción de Spotify."""
 
-    PATH = DATA_DIR / "matches.json"
+    # v2: los de antes se eligieron con un criterio que colaba directos y otras versiones.
+    PATH = DATA_DIR / "matches-v2.json"
 
     def __init__(self) -> None:
         self._d: dict[str, dict] = read_json(self.PATH, {})
