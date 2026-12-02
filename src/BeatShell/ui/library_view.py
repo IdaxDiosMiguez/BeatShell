@@ -8,13 +8,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from rich.text import Text
-from textual import on, work
+from textual import work
 from textual.widgets import Input, Label, Tree
 
 from ..library import ALBUM, ARTIST, FOLDER, KIND_LABEL, PLAYLIST, export_m3u, import_m3u
 from ..models import Track, fmt_time
 from ..services import safe_name
-from ..sources import youtube
+from ..sources import classify, spotify, youtube
 from .screens import (
     NEW_FOLDER,
     NEW_PLAYLIST,
@@ -105,8 +105,11 @@ class LibraryMixin:
             yield child
             yield from self._walk(child)
 
-    @on(Tree.NodeHighlighted, "#lib-tree")
-    def _lib_node_highlighted(self, event: Tree.NodeHighlighted) -> None:
+    # Ojo: los manejadores van por nombre (on_<mensaje>) y no con @on(...): Textual solo
+    # registra los @on de la propia clase App, no los de un mixin como este.
+    def on_tree_node_highlighted(self, event: Tree.NodeHighlighted) -> None:
+        if event.control.id != "lib-tree":
+            return
         # Al reconstruir el árbol llegan eventos de nodos viejos: solo vale el del cursor.
         if event.node is not event.control.cursor_node:
             return
@@ -115,19 +118,34 @@ class LibraryMixin:
             self._lib_sel = data
             self._show_library_selection()
 
-    @on(Tree.NodeSelected, "#lib-tree")
-    def _lib_node_selected(self, event: Tree.NodeSelected) -> None:
-        # Las carpetas se abren/cierran solas; en lo demás, Enter salta a la lista.
-        if not event.node.children and self.query_one("#library-table", TrackTable).tracks:
-            self.query_one("#library-table").focus()
+    def on_library_tree_play(self, event: LibraryTree.Play) -> None:
+        """Enter / doble clic en el árbol: suena todo lo que hay en ese elemento, desde el principio."""
+        data = event.node.data
+        if not data:
+            return
+        if data != self._lib_sel:
+            self._lib_sel = data
+            self._show_library_selection()
+        tracks = self.query_one("#library-table", TrackTable).tracks  # respeta el filtro
+        item = self._sel_item
+        name = item.name if item is not None else "Archivos locales"
+        if not tracks:
+            msg = (f"Todavía estoy buscando canciones de {name}…"
+                   if item is not None and item.kind == ARTIST else f"«{name}» no tiene canciones")
+            self.notify(msg, timeout=3)
+            return
+        self.play_list(tracks, 0)
+        self.notify(f"Reproduciendo «{name}» · {len(tracks)} canciones", timeout=3)
 
-    @on(Tree.NodeExpanded, "#lib-tree")
-    def _lib_expanded_ev(self, event: Tree.NodeExpanded) -> None:
+    def on_tree_node_expanded(self, event: Tree.NodeExpanded) -> None:
+        if event.control.id != "lib-tree":
+            return
         data = event.node.data
         self._lib_expanded.add("__local__" if data == ALL else (data[1] if data else ""))
 
-    @on(Tree.NodeCollapsed, "#lib-tree")
-    def _lib_collapsed_ev(self, event: Tree.NodeCollapsed) -> None:
+    def on_tree_node_collapsed(self, event: Tree.NodeCollapsed) -> None:
+        if event.control.id != "lib-tree":
+            return
         data = event.node.data
         self._lib_expanded.discard("__local__" if data == ALL else (data[1] if data else ""))
 
@@ -198,13 +216,13 @@ class LibraryMixin:
         tbl.playing_key = self.queue.current.key if self.queue.current else None
         tbl.set_tracks(tracks, keep_cursor=False)
 
-    @on(Input.Changed, "#library-filter")
-    def _filter_changed(self, event: Input.Changed) -> None:
-        self._apply_library_filter()
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id == "library-filter":
+            self._apply_library_filter()
 
-    @on(Input.Submitted, "#library-filter")
-    def _filter_submit(self, event: Input.Submitted) -> None:
-        self.query_one("#library-table").focus()
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id == "library-filter":
+            self.query_one("#library-table").focus()
 
     def _refresh_library(self) -> None:
         self._refresh_library_tree()
@@ -435,13 +453,19 @@ class LibraryMixin:
                                          "Las canciones de internet se guardan como enlace."), chosen)
 
     def action_import_playlist(self) -> None:
-        def chosen(path: str | None) -> None:
-            if path:
-                self._import_playlist(path)
-        self.push_screen(TextPrompt("Importar playlist .m3u / .m3u8", "/ruta/a/playlist.m3u8",
-                                    hint="Puedes arrastrar el archivo a la terminal."), chosen)
+        def chosen(text: str | None) -> None:
+            if text:
+                self._import_playlist(text)
+        self.push_screen(TextPrompt(
+            "Importar playlist", "Enlace de Spotify o /ruta/a/playlist.m3u8",
+            hint="Spotify: enlace de una playlist, un álbum o un perfil (se importan todas sus "
+                 "playlists públicas). También un .m3u/.m3u8: puedes arrastrarlo a la terminal."),
+            chosen)
 
     def _import_playlist(self, path: str) -> None:
+        if classify(path)[0] in ("spotify", "spotify_user"):
+            self._import_spotify(path)
+            return
         p = Path(path.strip().strip("'\"")).expanduser()
         try:
             name, tracks, missing = import_m3u(p)
@@ -459,3 +483,54 @@ class LibraryMixin:
         if missing:
             msg += f" ({missing} archivos no se encontraron)"
         self.notify(msg, title="Playlist importada", timeout=6)
+
+    # ---------------------------------------------------------------- Spotify
+    def _import_spotify(self, link: str) -> None:
+        user = classify(link)[0] == "spotify_user"
+        self.notify("Leyendo el perfil de Spotify…" if user else "Leyendo Spotify…", timeout=3)
+        self._do_import_spotify(link, self._target_folder)
+
+    @work(thread=True, group="spotify-import", exclusive=True)
+    def _do_import_spotify(self, link: str, parent: str | None) -> None:
+        def progress(i: int, n: int, name: str) -> None:
+            self.call_from_thread(self.notify, f"{i + 1}/{n} · {name}", title="Importando de Spotify",
+                                  timeout=2)
+        try:
+            res = spotify.import_link(link, self.cfg.spotify_client_id,
+                                      self.cfg.spotify_client_secret, progress)
+        except Exception as exc:  # noqa: BLE001
+            self.call_from_thread(self.notify, str(exc), title="No se pudo importar", severity="error")
+            return
+        self.call_from_thread(self._spotify_imported, res, parent)
+
+    def _spotify_imported(self, res, parent: str | None) -> None:  # noqa: ANN001
+        prof = res.profile
+        item, created, updated = self.playlists.import_collections(
+            res.collections, parent=parent,
+            folder=prof.name if prof else None, folder_url=prof.url if prof else None,
+            folder_thumb=prof.thumb if prof else None)
+        if item is not None:
+            self._lib_sel = ("item", item.id)
+            if item.kind == FOLDER:
+                self._lib_expanded.add(item.id)
+        self.action_view("library")
+        self._refresh_library()
+        if prof is None:
+            col = res.collections[0]
+            msg = f"«{col.name}»: {len(col.tracks)} canciones"
+            if updated:
+                msg += " (ya la tenías: actualizada)"
+            if len(col.tracks) >= spotify.EMBED_LIMIT and not self.cfg.spotify_client_id:
+                msg += ". Sin credenciales de API Spotify solo da las primeras 100"
+        else:
+            n = len(res.collections)
+            msg = f"{n} playlist{'s' if n != 1 else ''} de «{prof.name}» en la carpeta «{item.name}»"
+            if updated:
+                msg += f" ({updated} actualizadas)"
+            if res.failed:
+                msg += f". No se pudieron leer: {', '.join(res.failed)}"
+            if prof.total > len(prof.playlists):
+                msg += (f". Tiene {prof.total} públicas; sin credenciales de API solo se leen las "
+                        f"{len(prof.playlists)} primeras (mira el README)")
+        self.notify(msg, title="Importado de Spotify", timeout=10,
+                    severity="warning" if res.failed else "information")
