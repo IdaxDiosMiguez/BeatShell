@@ -11,6 +11,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.idaxdiosmiguez.beatshell.core.LOCAL
 import io.github.idaxdiosmiguez.beatshell.core.Library
 import io.github.idaxdiosmiguez.beatshell.core.SoundSettings
+import io.github.idaxdiosmiguez.beatshell.core.SyncMode
 import io.github.idaxdiosmiguez.beatshell.core.Track
 import io.github.idaxdiosmiguez.beatshell.download.Downloads
 import io.github.idaxdiosmiguez.beatshell.ui.AppActivity
@@ -46,6 +47,31 @@ fun tone(name: String, seconds: Int = 30): File {
 fun localTrack(name: String, seconds: Int = 30) =
     Track(name, "Prueba", duration = seconds.toDouble(), source = LOCAL, path = "file://${tone(name, seconds)}")
 
+/** Un WAV con un bombo en cada golpe y una caja en los pares: para lo que necesita ritmo. */
+fun beats(name: String, bpm: Double, seconds: Int = 40): File {
+    val f = File(appContext.cacheDir, "beats-$name-$bpm-$seconds.wav")
+    if (f.exists()) return f
+    val rate = 22_050
+    val n = rate * seconds
+    val b = ByteBuffer.allocate(44 + n * 2).order(ByteOrder.LITTLE_ENDIAN)
+    b.put("RIFF".toByteArray()).putInt(36 + n * 2).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1)
+        .putInt(rate).putInt(rate * 2).putShort(2).putShort(16).put("data".toByteArray()).putInt(n * 2)
+    val noise = java.util.Random(name.hashCode().toLong())
+    val period = 60 / bpm
+    for (i in 0 until n) {
+        val k = (i / rate.toDouble() / period).toInt()
+        val d = i / rate.toDouble() - k * period
+        var v = sin(2 * PI * 55 * d) * kotlin.math.exp(-d * 18) * 2500
+        if (k % 2 == 1) v += noise.nextGaussian() * kotlin.math.exp(-d * 40) * 700
+        b.putShort(v.toInt().coerceIn(-32768, 32767).toShort())
+    }
+    f.writeBytes(b.array())
+    return f
+}
+
+fun beatTrack(name: String, bpm: Double, seconds: Int = 40) =
+    Track(name, "Prueba", duration = seconds.toDouble(), source = LOCAL, path = "file://${beats(name, bpm, seconds)}")
+
 fun waitUntil(what: String, timeoutMs: Long = 10_000, cond: () -> Boolean) {
     val end = SystemClock.uptimeMillis() + timeoutMs
     while (SystemClock.uptimeMillis() < end) {
@@ -63,6 +89,8 @@ fun cleanLibrary() {
     lib.setReduceGlass(false)
     lib.fastStart = true
     lib.setSound(SoundSettings())
+    lib.syncMode = SyncMode.OFF
+    lib.syncOnMobile = false
     lib.setPalette(AppPalette.DEFAULT.id)
     AppPalette.apply(appContext, AppPalette.DEFAULT)
     Downloads.jobs.value.forEach { Downloads.cancel(it.id) }

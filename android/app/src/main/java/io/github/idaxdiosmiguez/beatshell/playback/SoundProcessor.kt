@@ -168,6 +168,15 @@ class SoundProcessor : BaseAudioProcessor() {
         private set
     private var work = FloatArray(0)
 
+    /** Los mandos de la transición en marcha (graves, filtros, eco). */
+    var fx: MixFx? = null
+        private set
+    @Volatile private var startUs = 0L
+    @Volatile private var frames = 0L
+
+    /** Hasta qué punto de la canción se ha procesado ya: va por delante de lo que se oye. */
+    val processedMs: Long get() = inputAudioFormat.sampleRate.let { if (it > 0) startUs / 1000 + frames * 1000 / it else 0 }
+
     fun apply(s: SoundSettings) {
         settings = s
         eq?.set(s.gains)
@@ -182,6 +191,9 @@ class SoundProcessor : BaseAudioProcessor() {
     override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
         val f = inputAudioFormat
         if (f == AudioProcessor.AudioFormat.NOT_SET) return
+        startUs = streamMetadata.positionOffsetUs
+        frames = 0
+        fx = MixFx(f.sampleRate, f.channelCount)
         eq = Equalizer(f.sampleRate, f.channelCount).also { it.set(settings.gains) }
         leveler = Leveler(f.sampleRate, f.channelCount).also { new ->
             leveler?.let(new::copyFrom)
@@ -196,20 +208,23 @@ class SoundProcessor : BaseAudioProcessor() {
         val out = replaceOutputBuffer(samples * 2)
         val s = settings
         val lev = leveler
-        if (!s.eqOn && !s.dj && (lev == null || lev.gainDb == 0.0) && idle) {
+        val mix = fx
+        val count = samples / inputAudioFormat.channelCount
+        frames += count
+        if (mix?.active != true && !s.eqOn && !s.dj && (lev == null || lev.gainDb == 0.0) && idle) {
             out.put(inputBuffer)  // sin nada puesto, el audio pasa intacto
             out.flip()
             return
         }
         if (work.size < samples) work = FloatArray(samples)
         for (i in 0 until samples) work[i] = inputBuffer.getShort() / 32768f
-        val frames = samples / inputAudioFormat.channelCount
-        eq?.process(work, frames)
-        lev?.process(work, frames)
+        eq?.process(work, count)
+        lev?.process(work, count)
+        mix?.process(work, count)
         for (i in 0 until samples) out.putShort((softClip(work[i]) * 32767f).toInt().coerceIn(-32768, 32767).toShort())
         out.flip()
         // Al apagar el ecualizador se filtra un poco más, hasta que las bandas llegan a 0.
-        tail = if (s.eqOn || s.dj) inputAudioFormat.sampleRate / 4 else max(0, tail - frames)
+        tail = if (s.eqOn || s.dj) inputAudioFormat.sampleRate / 4 else max(0, tail - count)
     }
 
     private var tail = 0

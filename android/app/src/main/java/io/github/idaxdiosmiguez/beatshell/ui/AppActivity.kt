@@ -106,6 +106,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import io.github.idaxdiosmiguez.beatshell.core.Py
@@ -126,18 +127,21 @@ class AppActivity : ComponentActivity() {
     private val pendingIntent = MutableStateFlow<Intent?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        // Los iconos de la barra de estado van con la paleta, no con el sistema («Claro» es clara siempre).
+        // Se vuelve a preguntar al girar la pantalla, así que tiene que saber siempre la de ahora.
+        var dark = true
+        fun bars() = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark }.let { enableEdgeToEdge(it, it) }
+        bars()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) pendingIntent.value = intent
         setContent {
             val reduce by vm.library.reduceGlass.collectAsState()
             val palette by vm.library.palette.collectAsState()
             BeatShellTheme(AppPalette.of(palette), reduce) {
-                // Los iconos de la barra de estado van con la paleta, no con el sistema («Claro» es clara siempre).
-                val dark = LocalBs.current.dark
-                LaunchedEffect(dark) {
-                    val style = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark }
-                    enableEdgeToEdge(style, style)
+                val now = LocalBs.current.dark
+                LaunchedEffect(now) {
+                    dark = now
+                    bars()
                     if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
                 }
                 App(vm, pendingIntent)
@@ -181,6 +185,13 @@ class AppActivity : ComponentActivity() {
         const val ACTION_OPEN_DOWNLOADS = "io.github.idaxdiosmiguez.beatshell.OPEN_DOWNLOADS"
     }
 }
+
+/** Archivo (una playlist compartida) que se ha abierto con BeatShell o mandado a ella. */
+internal fun sharedFile(intent: Intent): Uri? = when (intent.action) {
+    Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+    Intent.ACTION_VIEW -> intent.data
+    else -> null
+}?.takeIf { it.scheme == "content" }
 
 /** Texto o enlace que otra app ha compartido o abierto con BeatShell. */
 internal fun sharedText(intent: Intent): String? = when (intent.action) {
@@ -228,7 +239,8 @@ fun App(vm: MainViewModel, intents: MutableStateFlow<Intent?>) {
 
     // Al volver de Spotify con el enlace del perfil copiado (el portapapeles solo se lee con el foco).
     val focused = LocalWindowInfo.current.isWindowFocused
-    LaunchedEffect(focused) { if (focused) vm.takeCopiedProfile(context) }
+    var resumed by remember { mutableIntStateOf(0) }
+    LaunchedEffect(focused, resumed) { if (focused) vm.takeCopiedProfile(context) }
 
     LaunchedEffect(Unit) { vm.showSearch.collect { tab = Tab.SEARCH; expanded = false } }
 
@@ -237,6 +249,8 @@ fun App(vm: MainViewModel, intents: MutableStateFlow<Intent?>) {
     var hasAudio by remember { mutableStateOf(audioGranted()) }
     LifecycleResumeEffect(Unit) {  // al volver de los ajustes del sistema
         hasAudio = audioGranted()
+        resumed++
+        vm.sync.checkAll()
         onPauseOrDispose { }
     }
     val audioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -270,20 +284,7 @@ fun App(vm: MainViewModel, intents: MutableStateFlow<Intent?>) {
         }
     }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri ?: return@rememberLauncherForActivityResult
-        scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    vm.library.importJson(context.contentResolver.openInputStream(uri)!!.use { it.reader().readText() })
-                }
-            }.onSuccess {
-                vm.toast(when (it) {
-                    0 -> "No había playlists nuevas en ese archivo"
-                    1 -> "1 playlist importada"
-                    else -> "$it playlists importadas"
-                })
-            }.onFailure { vm.toast(it.message ?: "No se pudo importar") }
-        }
+        if (uri != null) vm.openFile(uri)
     }
 
     // ------------------------------------------------------------------ intents
@@ -294,7 +295,7 @@ fun App(vm: MainViewModel, intents: MutableStateFlow<Intent?>) {
         when (intent.action) {
             AppActivity.ACTION_OPEN_PLAYER -> { overlay.dismiss(); expanded = true }
             AppActivity.ACTION_OPEN_DOWNLOADS -> { overlay.dismiss(); tab = Tab.LIBRARY; libPage = LibPage.Downloads; expanded = false }
-            else -> sharedText(intent)?.let {
+            else -> sharedFile(intent)?.let { overlay.dismiss(); vm.openFile(it) } ?: sharedText(intent)?.let {
                 overlay.dismiss()
                 tab = Tab.SEARCH; expanded = false
                 vm.submit(it)

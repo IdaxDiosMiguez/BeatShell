@@ -168,9 +168,9 @@ class PlayerController(private val context: Context) {
     }
 
     // ------------------------------------------------------------------ órdenes
-    fun playList(tracks: List<Track>, start: Int = 0) = withController { c ->
+    fun playList(tracks: List<Track>, start: Int = 0, positionMs: Long = 0) = withController { c ->
         if (tracks.isEmpty()) return@withController
-        c.setMediaItems(tracks.map { it.copyNew().toMediaItem() }, start.coerceIn(0, tracks.lastIndex), 0)
+        c.setMediaItems(tracks.map { it.copyNew().toMediaItem() }, start.coerceIn(0, tracks.lastIndex), positionMs)
         c.prepare()
         c.play()
     }

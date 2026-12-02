@@ -4,9 +4,12 @@ import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.idaxdiosmiguez.beatshell.core.Eq
 import io.github.idaxdiosmiguez.beatshell.core.Library
+import io.github.idaxdiosmiguez.beatshell.core.MixStyle
 import io.github.idaxdiosmiguez.beatshell.core.Session
+import io.github.idaxdiosmiguez.beatshell.core.Transition
 import io.github.idaxdiosmiguez.beatshell.core.SoundSettings
 import io.github.idaxdiosmiguez.beatshell.core.Track
+import io.github.idaxdiosmiguez.beatshell.core.songId
 import io.github.idaxdiosmiguez.beatshell.playback.DjMixer
 import io.github.idaxdiosmiguez.beatshell.ui.PlayerController
 import io.github.idaxdiosmiguez.beatshell.ui.PlayerUi
@@ -286,5 +289,64 @@ class PlaybackTest : AppOnScreen() {
         waitUntil("acaba la cola sin fundido", 20_000) { !ui.isPlaying }
         assertEquals(null, DjMixer.lastFade)
         assertEquals("B", ui.current?.title)
+    }
+
+    // ------------------------------------------------------------------ transiciones a medida
+    /** Una playlist con ritmo y su transición de la primera a la segunda, ya sonando. */
+    private fun playMix(t: (Transition) -> Transition, bpm: Double = 122.0) {
+        DjMixer.lastFade = null
+        DjMixer.lastBeats = null
+        val lib = Library.get(appContext)
+        lib.playlists.value.forEach { lib.delete(it.id) }
+        val p = lib.create("Mezcla", listOf(beatTrack("A", 120.0), beatTrack("B", bpm)))
+        val (a, b) = lib.playlist(p.id)!!.tracks
+        lib.setTransitions(p.id, listOf(t(Transition(a.songId, b.songId))))
+        onMain { player.playList(lib.playlist(p.id)!!.tracks.map { it.copy(mix = p.id) }, 0) }
+        waitUntil("suena A") { ui.isPlaying && ui.current?.title == "A" && ui.queue.size == 2 }
+    }
+
+    @Test fun cada_estilo_de_transicion_sale_y_entra_por_donde_se_ha_dicho() {
+        sound { it.copy(customFades = true) }
+        for (style in MixStyle.entries) {
+            playMix({ it.copy(style = style, seconds = 4.0, out = 20.0, start = 6.0) })
+            onMain { player.seekTo(11_000) }
+            waitUntil("$style: entra B", 14_000) { ui.current?.title == "B" }
+            val f = DjMixer.lastFade!!
+            assertEquals(style, f.style)
+            assertTrue("$style: $f", f.leftMs in 19_300..20_100)  // a mitad de la canción, no al final
+            waitUntil("$style: B desde el segundo 6", 4_000) { ui.isPlaying && player.progress.value.positionMs in 6_000..10_500 }
+            waitUntil("$style: y sigue", 8_000) { ui.isPlaying && player.progress.value.positionMs > 11_500 }
+        }
+        assertTrue(messages.isEmpty())
+    }
+
+    @Test fun con_el_ritmo_igualado_los_golpes_caen_a_la_vez() {
+        sound { it.copy(customFades = true) }
+        repeat(3) {  // aprende lo que tarda este teléfono en arrancar
+            playMix({ it.copy(style = MixStyle.BASS, seconds = 10.0, out = 20.0, start = 4.0, rate = 122 / 120.0, beat = 0.5, sync = true) })
+            onMain { player.seekTo(8_000) }
+            waitUntil("entra B", 16_000) { ui.current?.title == "B" }
+            waitUntil("medido", 6_000) { DjMixer.lastBeats != null }
+            Thread.sleep(6_000)
+        }
+        assertTrue("golpes a ${DjMixer.lastBeats} ms", kotlin.math.abs(DjMixer.lastBeats!!) <= 60)
+        assertTrue(ui.isPlaying)
+    }
+
+    @Test fun con_el_ajuste_apagado_las_transiciones_no_se_aplican() {
+        playMix({ it.copy(style = MixStyle.BASS, seconds = 4.0, out = 12.0) })
+        onMain { player.seekTo(9_000) }
+        waitUntil("pasa de largo", 9_000) { player.progress.value.positionMs > 14_000 }
+        assertEquals("A", ui.current?.title)
+        assertEquals(null, DjMixer.lastFade)
+    }
+
+    @Test fun al_saltar_justo_antes_de_la_mezcla_cambia_en_su_sitio() {
+        sound { it.copy(customFades = true) }
+        playMix({ it.copy(style = MixStyle.FILTER, seconds = 6.0, out = 20.0, start = 9.0) })
+        onMain { player.seekTo(18_500) }
+        waitUntil("B, por donde entra", 5_000) { ui.isPlaying && ui.current?.title == "B" && player.progress.value.positionMs in 9_000..12_000 }
+        onMain { player.previous() }  // de vuelta, nada se queda a medias
+        waitUntil("sigue sonando", 3_000) { ui.isPlaying && player.progress.value.positionMs < 4_000 }
     }
 }

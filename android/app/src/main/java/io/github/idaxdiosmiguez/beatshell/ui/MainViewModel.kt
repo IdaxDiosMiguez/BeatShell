@@ -1,12 +1,14 @@
 package io.github.idaxdiosmiguez.beatshell.ui
 
 import android.app.Application
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.annotation.OptIn
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.util.UnstableApi
@@ -15,14 +17,24 @@ import io.github.idaxdiosmiguez.beatshell.core.Collection
 import io.github.idaxdiosmiguez.beatshell.core.KIND_ALBUM
 import io.github.idaxdiosmiguez.beatshell.core.KIND_PLAYLIST
 import io.github.idaxdiosmiguez.beatshell.core.Library
+import io.github.idaxdiosmiguez.beatshell.core.Mix
+import io.github.idaxdiosmiguez.beatshell.core.Playlist
 import io.github.idaxdiosmiguez.beatshell.core.Py
 import io.github.idaxdiosmiguez.beatshell.core.PyProgress
+import io.github.idaxdiosmiguez.beatshell.core.SharedPlaylist
 import io.github.idaxdiosmiguez.beatshell.core.SpotifyImport
+import io.github.idaxdiosmiguez.beatshell.core.SpotifySync
 import io.github.idaxdiosmiguez.beatshell.core.SpotifyUserPage
+import io.github.idaxdiosmiguez.beatshell.core.SyncMode
 import io.github.idaxdiosmiguez.beatshell.core.Track
+import io.github.idaxdiosmiguez.beatshell.core.Transition
+import io.github.idaxdiosmiguez.beatshell.core.between
+import io.github.idaxdiosmiguez.beatshell.core.songId
 import io.github.idaxdiosmiguez.beatshell.download.Downloads
 import io.github.idaxdiosmiguez.beatshell.playback.PlaybackService
+import io.github.idaxdiosmiguez.beatshell.playback.WaveformReader
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +42,26 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
+import kotlin.math.roundToInt
+
+/** Segundos que suenan antes de la mezcla al probarla: los justos para cargarla y sincronizarla. */
+private const val PREVIEW_LEAD = 8.0
+private const val MAX_FILE = 20_000_000
+
+private fun InputStream.readNBytesCompat(max: Int): ByteArray {
+    val out = ByteArrayOutputStream()
+    val buf = ByteArray(64 * 1024)
+    while (true) {
+        val n = read(buf)
+        if (n < 0) return out.toByteArray()
+        out.write(buf, 0, n)
+        if (out.size() > max) throw BeatShellError("Ese archivo es demasiado grande")
+    }
+}
 
 private val PROFILE_RE = Regex("""open\.spotify\.com/(?:intl-[a-z-]+/)?user/|spotify:user:""")
 
@@ -65,6 +97,8 @@ data class SearchUi(
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     val library = Library.get(app)
     val player = PlayerController(app)
+    val waves = WaveformReader(app, library)
+    val sync = SpotifySync.get(app)
 
     /** Texto de la barra de búsqueda (también se rellena con los enlaces compartidos). */
     val query = MutableStateFlow("")
@@ -87,10 +121,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         player.connect()
         viewModelScope.launch { player.messages.collect { _toasts.emit(it) } }
         viewModelScope.launch { PlaybackService.notices.collect { _toasts.emit(it) } }
+        viewModelScope.launch { sync.notices.collect { _toasts.emit(it) } }
     }
 
     override fun onCleared() {
         player.release()
+        waves.release()
     }
 
     fun toast(text: String) {
@@ -253,7 +289,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val res = read { _, name -> _importing.value = "Importando $name" }
-                val (_, updated) = library.importCollections(res.collections)
+                val (_, updated) = library.importCollections(res.collections, library.syncMode.takeIf { it != SyncMode.OFF })
                 toast(done(res, updated))
                 // Una sola playlist se abre directamente; varias se ven en la biblioteca ("").
                 imported.tryEmit(res.collections.singleOrNull()?.let { col -> library.playlists.value.firstOrNull { it.sourceUrl == col.url }?.id } ?: "")
@@ -321,6 +357,132 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val s = library.sound.value.let { it.copy(dj = !it.dj) }
         library.setSound(s)
         toast(if (s.dj) "Modo DJ: fundidos de ${s.crossfade} s, volumen nivelado y radio al acabarse la cola" else "Modo DJ desactivado")
+    }
+
+    // ------------------------------------------------------------------ playlists guardadas
+    /** Sus canciones, sabiendo de qué playlist vienen: así suenan con sus transiciones. */
+    fun tracksOf(p: Playlist): List<Track> = p.tracks.map { it.copy(mix = p.id) }
+
+    fun setSync(id: String, mode: SyncMode) {
+        val was = library.playlist(id)?.sync
+        library.setSync(id, mode)
+        library.syncMode = mode
+        // Recién activada (o pasada a automática con cambios pendientes): se mira ya.
+        if (mode != SyncMode.OFF && (was == null || (mode == SyncMode.AUTO && was.pending.any))) sync.checkNow(id)
+    }
+
+    // ------------------------------------------------------------------ transiciones
+    /** Suena el final de una canción y la mezcla con la siguiente. */
+    fun preview(id: String, index: Int) {
+        val p = library.playlist(id) ?: return
+        val a = p.tracks[index]
+        val t = p.transitions.between(a, p.tracks[index + 1]) ?: return
+        val at = t.window(waves.ready(a)?.duration ?: a.duration ?: return).first
+        player.playList(tracksOf(p), index, ((at - PREVIEW_LEAD) * 1000).toLong().coerceAtLeast(0))
+    }
+
+    /** Pone en todas el estilo, la duración y el punto de cambio de una; cada cual conserva su sitio. */
+    fun sameForAll(id: String, t: Transition) {
+        val p = library.playlist(id) ?: return
+        val all = p.tracks.zipWithNext { a, b ->
+            val old = p.transitions.between(a, b) ?: Transition(a.songId, b.songId)
+            val beats = if (t.sync && t.beat > 0 && old.sync && old.beat > 0) (t.seconds * t.rate / t.beat).roundToInt() * old.beat / old.rate else t.seconds
+            old.copy(style = t.style, seconds = beats, swap = t.swap)
+        }
+        library.setTransitions(id, all)
+        toast("«${t.style.label}» en las ${all.size} transiciones")
+    }
+
+    /** Mezclando una playlist entera: cuál y cuántas lleva. */
+    data class Mixing(val playlistId: String, val done: Int, val total: Int)
+
+    private val _mixing = MutableStateFlow<Mixing?>(null)
+    val mixing: StateFlow<Mixing?> = _mixing.asStateFlow()
+    private var mixJob: Job? = null
+
+    /** Crea las transiciones que falten, escuchando cada canción para cuadrar los ritmos. */
+    fun mixAll(id: String) {
+        if (mixJob?.isActive == true) { toast("Ya se está mezclando una playlist"); return }
+        val p = library.playlist(id) ?: return
+        val todo = p.tracks.zipWithNext().filter { (a, b) -> p.transitions.between(a, b) == null }
+        if (todo.isEmpty()) { toast("Ya tiene todas las transiciones"); return }
+        mixJob = viewModelScope.launch {
+            var made = 0
+            var problem: String? = null
+            try {
+                for ((i, pair) in todo.withIndex()) {
+                    _mixing.value = Mixing(id, i, todo.size)
+                    val (a, b) = pair
+                    try {
+                        val t = Mix.auto(a, b, waves.read(a), waves.read(b))
+                        library.setTransitions(id, listOf(t))
+                        made++
+                    } catch (e: BeatShellError) {
+                        problem = e.message
+                        if (e.network || e.blocked) break
+                    }
+                }
+                toast(when {
+                    made == todo.size -> "Playlist mezclada: $made transiciones nuevas"
+                    made == 0 -> problem ?: "No se pudo mezclar"
+                    else -> "$made transiciones nuevas; ${todo.size - made} no se pudieron hacer"
+                })
+            } finally {
+                _mixing.value = null
+            }
+        }
+    }
+
+    fun stopMixing() { mixJob?.cancel() }
+
+    /** Manda la playlist con sus transiciones a otra persona, como archivo. */
+    fun share(context: Context, p: Playlist) {
+        viewModelScope.launch {
+            runCatching {
+                val uri = withContext(Dispatchers.IO) {
+                    val dir = File(context.cacheDir, "shared").apply { deleteRecursively(); mkdirs() }
+                    val name = p.name.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), " ").trim().take(60).ifEmpty { "Playlist" }
+                    val f = File(dir, name + SharedPlaylist.EXT)
+                    f.writeText(SharedPlaylist.of(p).toJson().toString(1))
+                    FileProvider.getUriForFile(context, "${context.packageName}.files", f)
+                }
+                val send = Intent(Intent.ACTION_SEND).setType("application/json").putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                send.clipData = ClipData.newRawUri(p.name, uri)
+                context.startActivity(Intent.createChooser(send, "Compartir «${p.name}»"))
+            }.onFailure { toast("No se pudo compartir") }
+        }
+    }
+
+    /** Un archivo elegido o recibido: una playlist compartida o un `playlists.json` entero. */
+    fun openFile(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val text = withContext(Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openInputStream(uri)!!.use { it.readNBytesCompat(MAX_FILE) }.decodeToString()
+                }
+                val shared = withContext(Dispatchers.Default) { library.importShared(text) }
+                if (shared == null) {
+                    val n = withContext(Dispatchers.Default) { library.importJson(text) }
+                    toast(when (n) { 0 -> "No había playlists nuevas en ese archivo"; 1 -> "1 playlist importada"; else -> "$n playlists importadas" })
+                    imported.tryEmit("")
+                    return@launch
+                }
+                val (p, new) = shared
+                val n = p.transitions.size
+                toast(when {
+                    !new -> "Ya tenías «${p.name}»"
+                    n == 0 -> "«${p.name}» añadida"
+                    library.sound.value.customFades -> "«${p.name}» añadida con ${if (n == 1) "1 transición" else "$n transiciones"}"
+                    else -> "«${p.name}» añadida. Para oír sus transiciones, activa «Transiciones personalizadas» en Ajustes"
+                })
+                imported.tryEmit(p.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast(messageOf(e, "No se pudo abrir ese archivo"))
+            }
+        }
     }
 
     // ------------------------------------------------------------------ versión de YouTube
