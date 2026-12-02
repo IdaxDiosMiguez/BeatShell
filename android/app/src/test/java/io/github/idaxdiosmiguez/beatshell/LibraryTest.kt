@@ -43,6 +43,7 @@ class LibraryTest {
     private fun titles(id: String) = lib.playlist(id)!!.tracks.map { it.title.substringAfter(' ') }.joinToString("")
 
     @Before fun clean() {
+        if (::lib.isInitialized) lib.flush()  // antes de borrar: una escritura en cola volvería a crear el archivo
         context.filesDir.listFiles()?.forEach { it.deleteRecursively() }
         reopen()
     }
