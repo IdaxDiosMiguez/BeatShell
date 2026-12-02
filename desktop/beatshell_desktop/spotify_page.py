@@ -15,6 +15,22 @@ if TYPE_CHECKING:
     from BeatShell.sources.spotify import Profile
 
     from .app import MainWindow
+    from .style import Theme
+
+
+def paint_initial(p: QPainter, rect: QRectF, name: str, t: "Theme", font: QFont) -> None:
+    """Un perfil sin foto: su inicial en un círculo."""
+    fill = QColor(t.accent)
+    fill.setAlphaF(0.22)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(fill)
+    p.drawEllipse(rect)
+    f = QFont(font)
+    f.setPixelSize(max(1, int(rect.height() * 0.42)))
+    f.setWeight(QFont.Weight.Bold)
+    p.setFont(f)
+    p.setPen(QColor(t.accent))
+    p.drawText(rect, Qt.AlignmentFlag.AlignCenter, name[:1].upper())
 
 
 class _Row(QAbstractButton):
@@ -44,8 +60,10 @@ class _Row(QAbstractButton):
         p.drawRoundedRect(r, 22, 22)
         s = r.height() - 22
         pic = QRectF(r.left() + 12, r.top() + 11, s, s)
-        sources = [_thumb_track(self.image)] if self.image else []
-        paint_cover(p, pic, sources, 14, self.text(), round_=self.round_)
+        if self.image or not self.round_:
+            paint_cover(p, pic, [_thumb_track(self.image)] if self.image else [], 14, self.text(), round_=self.round_)
+        else:
+            paint_initial(p, pic, self.text(), t, self.font())
         x, right = pic.right() + 16, r.right() - 56
         # las primeras playlists, para reconocer el perfil de un vistazo
         for url in self.strip[:4]:

@@ -9,9 +9,9 @@ from BeatShell.sources.spotify import NotFound, Profile, SpotifyError, find_user
 
 class Guesses(unittest.TestCase):
     def test_name_with_spaces_and_accents(self):
-        got = username_guesses("  Aldán  Lema ")
-        for want in ("aldánlema", "aldán.lema", "aldan_lema", "aldanlema"):
-            self.assertIn(want, username_guesses("  Aldán  Lema ", limit=99))
+        got = username_guesses("  Lóla  Marin ")
+        for want in ("lólamarin", "lóla.marin", "lola_marin", "lolamarin"):
+            self.assertIn(want, username_guesses("  Lóla  Marin ", limit=99))
         self.assertLessEqual(len(got), 10)
         self.assertEqual(len(got), len(set(got)))
 
@@ -36,9 +36,12 @@ class Find(unittest.TestCase):
     def test_order(self):
         def prof(uid, name, n):
             return Profile(id=uid, name=name, playlists=[(f"playlist:{i}", "x") for i in range(n)])
-        pages = {"aldanlema": prof("aldanlema", "Otro", 0), "aldan.lema": prof("aldan.lema", "A. L.", 3),
-                 "aldan-lema": prof("aldan-lema", "Aldan Lema", 1)}
-        self.assertEqual(self.find("Aldan Lema", pages), ["aldan-lema", "aldan.lema", "aldanlema"])
+        pages = {"lolamarin": prof("lolamarin", "lolamarin", 0), "marinlola": prof("marinlola", "Otra Persona", 9), "lola.marin": prof("lola.marin", "Lola M.", 3),
+                 "lola-marin": prof("lola-marin", "Lola Marin", 1)}
+        self.assertEqual(self.find("Lola Marin", pages), ["lola-marin", "lola.marin", "lolamarin"])
+
+    def test_typing_the_username_works_whatever_the_visible_name(self):
+        self.assertEqual(self.find("@lola99", {"lola99": Profile(id="lola99", name="Otra Persona")}), ["lola99"])
 
     def test_nobody(self):
         self.assertEqual(self.find("Nadie Conocido", {}), [])

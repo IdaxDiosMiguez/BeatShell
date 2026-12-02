@@ -312,20 +312,39 @@ def user_playlists(uid: str, client_id: str = "", secret: str = "") -> Profile:
                            "(en Spotify: Ajustes → Cuenta), no el nombre que se ve en el perfil") from None
 
 
+def _plain(text: str) -> str:
+    """Minúsculas y sin acentos, para comparar nombres."""
+    import unicodedata
+
+    return "".join(c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c))
+
+
+def _likeness(name: str, prof: Profile) -> float:
+    """Cuánto se parece el nombre visible de un perfil al buscado (0 = nada que ver, 1 = igual)."""
+    from difflib import SequenceMatcher
+
+    want, shown = _plain(name).split(), _plain(prof.name)
+    a, b = "".join(want), "".join(shown.split())
+    if a == b:
+        return 1.0
+    if len(want) == 1 and a == _plain(prof.id):
+        return 0.9  # ha escrito el usuario tal cual: es ese, se llame como se llame
+    if not (a in b or (len(b) > 2 and b in a) or any(len(w) > 2 and w in shown for w in want)):
+        return 0.0
+    return SequenceMatcher(None, a, b).ratio() * 0.9
+
+
 def username_guesses(name: str, limit: int = 10) -> list[str]:
-    """Nombres de usuario probables para un nombre visible: «Aldan Lema» → aldanlema, aldan.lema…
+    """Nombres de usuario probables para un nombre visible: «Lola Marín» → lolamarin, lola.marin…
 
     Spotify no deja buscar personas sin cuenta, pero en muchas el usuario sale del nombre. (Las más
     nuevas llevan un código al azar: para esas hace falta el enlace del perfil.)
     """
-    import unicodedata
-
     raw = " ".join((name or "").strip().lstrip("@").lower().split())
     if not raw or re.search(r"[/?#&:]", raw):
         return []
-    plain = "".join(c for c in unicodedata.normalize("NFKD", raw) if not unicodedata.combining(c))
     out: list[str] = []
-    for text in (raw, plain):
+    for text in (raw, _plain(raw)):
         words = text.split()
         for sep in ("", ".", "_", "-"):
             out.append(sep.join(words))
@@ -337,7 +356,7 @@ def username_guesses(name: str, limit: int = 10) -> list[str]:
 def find_users(name: str) -> list[Profile]:
     """Perfiles públicos que encajan con un nombre (o usuario), para reconocer el propio por la foto.
 
-    Los que más se parecen al nombre escrito, primero; y antes los que tienen playlists y foto."""
+    Solo los de nombre visible parecido: primero los que tienen playlists, y de ellos los más parecidos."""
     from concurrent.futures import ThreadPoolExecutor
 
     problems: list[SpotifyError] = []
@@ -356,9 +375,11 @@ def find_users(name: str) -> list[Profile]:
         found = [p for p in pool.map(look, guesses) if p is not None]
     if not found and problems:
         raise problems[0]  # sin red o limitando: no es que no exista
-    want = "".join(name.lower().split()).lstrip("@")
+    name = name.strip().lstrip("@")
+    like = {p.id: _likeness(name, p) for p in found}
     rank = {uid: i for i, uid in enumerate(guesses)}
-    return sorted(found, key=lambda p: (not p.playlists, p.thumb is None, "".join(p.name.lower().split()) != want, rank[p.id]))
+    return sorted((p for p in found if like[p.id] > 0),
+                  key=lambda p: (not p.playlists, -like[p.id], p.thumb is None, rank[p.id]))
 
 
 @dataclass
