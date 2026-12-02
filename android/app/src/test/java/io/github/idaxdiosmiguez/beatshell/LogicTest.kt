@@ -22,7 +22,7 @@ import io.github.idaxdiosmiguez.beatshell.ui.isSpotifyProfile
 import io.github.idaxdiosmiguez.beatshell.ui.looksLikeLink
 import io.github.idaxdiosmiguez.beatshell.ui.sharedText
 import io.github.idaxdiosmiguez.beatshell.ui.spotifyLinkIn
-import io.github.idaxdiosmiguez.beatshell.ui.spotifyUser
+import io.github.idaxdiosmiguez.beatshell.ui.spotifyName
 import io.github.idaxdiosmiguez.beatshell.ui.summary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -163,10 +163,10 @@ class LogicTest {
         }
     }
 
-    @Test fun `nombre de usuario de spotify`() {
-        assertEquals("pepe.perez", spotifyUser(" @Pepe.Perez "))
-        assertEquals("31abcxyz", spotifyUser("31abcxyz"))
-        assertEquals("spotifyespaña", spotifyUser("spotifyespaña"))
-        for (bad in listOf("", " ", "a", "Pepe Pérez", "https://x.com", "a/b", "x?y", "spotify:user:a", "@")) assertNull(bad, spotifyUser(bad))
+    @Test fun `nombre visible de spotify`() {
+        assertEquals("Pepe Pérez", spotifyName("  Pepe   Pérez "))
+        assertEquals("Pepe.Perez", spotifyName(" @Pepe.Perez "))
+        assertEquals("31abcxyz", spotifyName("31abcxyz"))
+        for (bad in listOf("", " ", "a", "https://x.com", "a/b", "x?y", "spotify:user:a", "@")) assertNull(bad, spotifyName(bad))
     }
 }

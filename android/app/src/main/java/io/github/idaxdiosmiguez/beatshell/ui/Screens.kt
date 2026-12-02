@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DoneAll
@@ -61,6 +63,7 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.RemoveDone
@@ -193,20 +196,25 @@ fun SearchScreen(vm: MainViewModel, actions: TrackActions, ui: PlayerUi) {
         if (state.loading) { keyboard?.hide(); focus.clearFocus() }
     }
     // Atrás desde los resultados vuelve al principio en vez de cerrar la app.
-    BackHandler(enabled = state.results != null || state.profile != null || state.error != null || state.loading) { vm.clearSearch() }
+    BackHandler(enabled = state != SearchUi()) { vm.searchBack() }
 
     val col = state.results
     var typing by remember { mutableStateOf(false) }
     // El selector se ve al empezar y mientras se escribe; con resultados en pantalla, deja sitio.
-    val modes = typing || (col == null && state.profile == null && state.error == null && !state.loading)
+    val modes = typing || (col == null && state.profile == null && state.people == null && state.error == null && !state.loading)
     GlassScreen(chrome = {
         SearchField(vm, state.loading, modes) { typing = it }
         if (state.profile != null) AddSelectedButton(vm)
     }) {
         val pad = screenPadding(if (modes) 126.dp else 74.dp)
         val profile = state.profile
+        val paste = {
+            val clip = clipboardText(context)
+            if (clip.isBlank()) vm.toast("El portapapeles está vacío") else vm.submit(clip)
+        }
         when {
-            profile != null -> ProfileView(vm, profile, pad)
+            profile != null -> ProfileView(vm, profile, pad, back = state.people != null)
+            state.people != null -> PeopleView(vm, state.peopleName, state.people!!, pad, paste)
             state.error != null && (col == null || col.tracks.isEmpty()) ->
                 Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
                     EmptyText(state.error ?: "", Icons.Rounded.SearchOff)
@@ -216,10 +224,7 @@ fun SearchScreen(vm: MainViewModel, actions: TrackActions, ui: PlayerUi) {
                 Spacer(Modifier.height(18.dp))
                 Text(state.loadingText, color = c.muted, fontSize = 15.sp, textAlign = TextAlign.Center, maxLines = 2, modifier = Modifier.padding(horizontal = 40.dp))
             }
-            col == null -> SearchWelcome(pad, vm.userMode.collectAsState().value) {
-                val clip = clipboardText(context)
-                if (clip.isBlank()) vm.toast("El portapapeles está vacío") else vm.submit(clip)
-            }
+            col == null -> SearchWelcome(pad, vm.userMode.collectAsState().value, paste)
             else -> CollectionView(vm, actions, col, ui, if (state.loading) state.loadingText else null, pad)
         }
     }
@@ -233,7 +238,7 @@ private fun BoxScope.SearchField(vm: MainViewModel, loading: Boolean, modes: Boo
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val style = TextStyle(color = c.text, fontSize = 16.sp)
-    val placeholder = if (userMode) "Tu usuario de Spotify" else "Busca o pega un enlace"
+    val placeholder = if (userMode) "Tu nombre en Spotify" else "Busca o pega un enlace"
     Column(Modifier.align(Alignment.TopCenter).padding(top = LocalScreenPadding.current.calculateTopPadding() + 8.dp)
         .padding(horizontal = 16.dp).widthIn(max = 640.dp)) {
     BasicTextField(
@@ -242,7 +247,7 @@ private fun BoxScope.SearchField(vm: MainViewModel, loading: Boolean, modes: Boo
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); focus.clearFocus(); vm.submitQuery() }),
         modifier = Modifier.fillMaxWidth().onFocusChanged { onFocus(it.isFocused) }
-            .semantics { contentDescription = if (userMode) "Usuario de Spotify" else "Buscar o pegar un enlace" },
+            .semantics { contentDescription = if (userMode) "Nombre en Spotify" else "Buscar o pegar un enlace" },
     ) { field ->
         Row(Modifier.fillMaxWidth().height(54.dp).glass(RoundedCornerShape(50), GlassLevel.Bar).padding(start = 18.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -261,7 +266,7 @@ private fun BoxScope.SearchField(vm: MainViewModel, loading: Boolean, modes: Boo
     AnimatedVisibility(modes) {
         Row(Modifier.padding(top = 8.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SearchMode("Canciones", Icons.Rounded.MusicNote, !userMode) { vm.userMode.value = false }
-            SearchMode("Usuario de Spotify", Icons.Rounded.Person, userMode) { vm.userMode.value = true }
+            SearchMode("Perfil de Spotify", Icons.Rounded.Person, userMode) { vm.userMode.value = true }
         }
     }
     }
@@ -295,7 +300,7 @@ private fun SearchWelcome(pad: PaddingValues, userMode: Boolean, onPaste: () -> 
         Spacer(Modifier.height(22.dp))
         Text(if (userMode) "Trae tus playlists de Spotify" else "Busca lo que quieras escuchar", fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, lineHeight = 28.sp, color = c.text, textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
-        Text(if (userMode) "Escribe tu nombre de usuario y eliges cuáles de tus playlists públicas añadir. Está en Spotify, en Ajustes → Cuenta; no es el nombre que se ve en el perfil."
+        Text(if (userMode) "Escribe tu nombre tal y como sale en tu perfil. Verás los perfiles que encajan, con su foto y sus playlists: eliges el tuyo y marcas las que quieras añadir."
             else "O pega un enlace de YouTube o Spotify: canciones, álbumes, playlists y perfiles. También puedes compartirlo con BeatShell desde otra app.",
             color = c.muted, fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 420.dp))
         Spacer(Modifier.height(24.dp))
@@ -303,9 +308,69 @@ private fun SearchWelcome(pad: PaddingValues, userMode: Boolean, onPaste: () -> 
     }
 }
 
+/** Foto de un perfil de Spotify o, si no tiene, su inicial. */
+@Composable
+private fun Avatar(p: SpotifyUserPage, size: Dp) {
+    val c = LocalBs.current
+    if (p.thumb != null) Cover(p.thumb, Modifier.size(size), radius = size / 2)
+    else Box(Modifier.size(size).clip(CircleShape).background(c.accent.copy(alpha = .22f)), contentAlignment = Alignment.Center) {
+        Text(p.name.take(1).uppercase(), color = c.accent, fontSize = (size.value * .42f).sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** Perfiles que encajan con un nombre: se reconoce el propio por la foto y las portadas. */
+@Composable
+private fun PeopleView(vm: MainViewModel, name: String, people: List<SpotifyUserPage>, pad: PaddingValues, onPaste: () -> Unit) {
+    val c = LocalBs.current
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, horizontalAlignment = Alignment.CenterHorizontally) {
+        item(key = "header") {
+            PageHeader(if (people.isEmpty()) "No te encuentro" else "¿Cuál eres?",
+                if (people.isEmpty()) "Ningún perfil encaja con «$name»" else "Perfiles que encajan con «$name»", Modifier.widthIn(max = 720.dp))
+        }
+        items(people, key = { it.id }) { p ->
+            val n = maxOf(p.total, p.playlists.size)
+            val shape = RoundedCornerShape(26.dp)
+            Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).frost(shape).clip(shape)
+                .clickable(role = Role.Button) { vm.pickPerson(p) }.padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(p, 64.dp)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(p.name, fontWeight = FontWeight.Bold, fontSize = 18.sp, lineHeight = 22.sp, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(when (n) { 0 -> "Sin playlists públicas"; 1 -> "1 playlist pública"; else -> "$n playlists públicas" }, color = c.muted, fontSize = 14.sp)
+                        Text("@${p.id}", color = c.faint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (n > 0) Icon(Icons.Rounded.ChevronRight, null, tint = c.muted)
+                }
+                if (p.playlists.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        p.playlists.take(4).forEach { l ->
+                            Column(Modifier.weight(1f)) {
+                                Cover(l.cover, Modifier.fillMaxWidth().aspectRatio(1f), radius = 14.dp)
+                                Text(l.name, color = c.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                            }
+                        }
+                        repeat(4 - p.playlists.take(4).size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+        item(key = "link") {
+            Column(Modifier.widthIn(max = 480.dp).padding(horizontal = 28.dp, vertical = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text((if (people.isEmpty()) "Spotify no deja buscar personas sin iniciar sesión, y hay cuentas que no se pueden encontrar por el nombre. " else "¿No estás? ") +
+                    "Con el enlace de tu perfil sale seguro: en Spotify, abre tu perfil y pulsa ⋯ → Compartir → Copiar enlace.",
+                    color = c.muted, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(14.dp))
+                PillButton("Pegar enlace", primary = people.isEmpty(), icon = Icons.Rounded.Link, onClick = onPaste)
+            }
+        }
+    }
+}
+
 /** Las playlists públicas de un usuario de Spotify, para marcar las que se quieran añadir. */
 @Composable
-private fun ProfileView(vm: MainViewModel, page: SpotifyUserPage, pad: PaddingValues) {
+private fun ProfileView(vm: MainViewModel, page: SpotifyUserPage, pad: PaddingValues, back: Boolean) {
     val c = LocalBs.current
     val selected by vm.selected.collectAsState()
     val saved by vm.library.playlists.collectAsState()
@@ -316,7 +381,7 @@ private fun ProfileView(vm: MainViewModel, page: SpotifyUserPage, pad: PaddingVa
         item(key = "header") {
             Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Cover(page.thumb, Modifier.size(72.dp), radius = 36.dp)
+                    Avatar(page, 72.dp)
                     Spacer(Modifier.width(16.dp))
                     Column {
                         Text(page.name, fontSize = 24.sp, lineHeight = 29.sp, fontWeight = FontWeight.ExtraBold, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -330,8 +395,11 @@ private fun ProfileView(vm: MainViewModel, page: SpotifyUserPage, pad: PaddingVa
                 }
                 Spacer(Modifier.height(12.dp))
                 val all = selected.size == page.playlists.size
-                PillButton(if (all) "Quitar todas" else "Elegir todas", icon = if (all) Icons.Rounded.RemoveDone else Icons.Rounded.DoneAll) {
-                    vm.selected.value = if (all) emptySet() else page.playlists.map { it.ref }.toSet()
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PillButton(if (all) "Quitar todas" else "Elegir todas", icon = if (all) Icons.Rounded.RemoveDone else Icons.Rounded.DoneAll) {
+                        vm.selected.value = if (all) emptySet() else page.playlists.map { it.ref }.toSet()
+                    }
+                    if (back) PillButton("No soy yo", icon = Icons.Rounded.PersonSearch, onClick = vm::searchBack)
                 }
             }
         }

@@ -282,7 +282,7 @@ class UiTest {
         button("Importar de Spotify").performClick()
         rule.onNode(hasSetTextAction()).performTextReplacement("https://example.com")
         button("Importar").performClick()
-        waitText("Eso no es un usuario ni un enlace de Spotify")
+        waitText("Eso no es un nombre ni un enlace de Spotify")
     }
 
     @Test fun compartir_un_enlace_que_no_vale_lo_explica() {
@@ -296,14 +296,21 @@ class UiTest {
     }
 
     @NeedsNetwork
-    @Test fun buscar_por_usuario_de_spotify_y_elegir_playlists() {
-        button("Usuario de Spotify").performClick().assertIsSelected()
+    @Test fun buscar_por_nombre_de_spotify_y_elegir_playlists() {
+        button("Perfil de Spotify").performClick().assertIsSelected()
         val field = rule.onNode(hasSetTextAction())
-        field.performTextInput("no soy un usuario")
+        field.performTextInput("a/b")
         field.performImeAction()
-        waitText("no lleva espacios")
-        field.performTextReplacement("@SpotifyEspaña")  // con arroba y mayúsculas también vale
+        waitText("Escribe tu nombre de Spotify")
+        field.performTextReplacement("Spotify España")  // el nombre que se ve, no el usuario
         field.performImeAction()
+        rule.waitUntil("perfiles", 60_000) { rule.onAllNodesWithText("¿Cuál eres?").fetchSemanticsNodes().isNotEmpty() }
+        val me = hasText("@spotifyespaña") and hasClickAction()
+        rule.onNode(me).performClick()
+        waitText("Elige las playlists")
+        button("No soy yo").performClick()  // vuelve a la lista de perfiles sin buscar otra vez
+        waitText("¿Cuál eres?")
+        rule.onNode(me).performClick()
         rule.waitUntil("perfil", 60_000) { rule.onAllNodesWithText("Elige las playlists", substring = true).fetchSemanticsNodes().isNotEmpty() }
         assertTrue(rule.onAllNodes(hasText("Añadir", substring = true) and hasClickAction()).fetchSemanticsNodes().isEmpty())  // aún no hay nada marcado
         button("Elegir todas").performClick()
@@ -319,7 +326,8 @@ class UiTest {
         waitText("Ya está en tu biblioteca")
         rule.onNode(hasSetTextAction()).performTextReplacement("noexisteesteusuario99881")
         rule.onNode(hasSetTextAction()).performImeAction()
-        rule.waitUntil("error", 30_000) { rule.onAllNodesWithText("No hay ningún usuario", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil("nadie", 60_000) { rule.onAllNodesWithText("No te encuentro").fetchSemanticsNodes().isNotEmpty() }
+        button("Pegar enlace").assertIsDisplayed()
     }
 
     @Test fun borrar_el_texto_del_buscador() {

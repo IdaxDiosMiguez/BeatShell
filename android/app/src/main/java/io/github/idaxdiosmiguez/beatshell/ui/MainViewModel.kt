@@ -37,12 +37,9 @@ private val SPOTIFY_LINK_RE = Regex("""https?://open\.spotify\.com/\S+|spotify:(
 /** Primer enlace de Spotify dentro de un texto (p. ej. del portapapeles). */
 fun spotifyLinkIn(text: String): String? = SPOTIFY_LINK_RE.find(text)?.value?.trimEnd(')', '.', ',', ';', '»', '"', '\'')
 
-/**
- * Lo escrito como nombre de usuario de Spotify, listo para `spotify:user:…`, o null si no puede serlo.
- * Son siempre en minúsculas; se admite con @ delante.
- */
-fun spotifyUser(text: String): String? =
-    text.trim().removePrefix("@").lowercase().takeIf { Regex("""[^\s/?#&:@]{2,64}""").matches(it) }
+/** Lo escrito como nombre de una persona en Spotify (el que se ve en su perfil), o null si no puede serlo. */
+fun spotifyName(text: String): String? =
+    text.trim().removePrefix("@").trim().replace(Regex("""\s+"""), " ").takeIf { Regex("""[^/?#&:@]{2,64}""").matches(it) }
 
 /** ¿Es un enlace lo que se ha escrito o compartido, aunque venga con texto alrededor? */
 fun looksLikeLink(text: String) = Regex("""https?://\S+|spotify:(track|album|playlist):\w+""").containsMatchIn(text)
@@ -54,6 +51,9 @@ data class SearchUi(
     val error: String? = null,
     /** Perfil de Spotify cuyas playlists se están eligiendo. */
     val profile: SpotifyUserPage? = null,
+    /** Perfiles que encajan con el nombre buscado; se conservan al abrir uno para poder volver. */
+    val people: List<SpotifyUserPage>? = null,
+    val peopleName: String = "",
 )
 
 @OptIn(UnstableApi::class)
@@ -64,7 +64,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Texto de la barra de búsqueda (también se rellena con los enlaces compartidos). */
     val query = MutableStateFlow("")
 
-    /** El buscador está en «Usuario de Spotify»: lo que se escribe es un perfil que importar. */
+    /** El buscador está en «Perfil de Spotify»: lo que se escribe es el nombre de una persona. */
     val userMode = MutableStateFlow(false)
 
     private val _search = MutableStateFlow(SearchUi())
@@ -93,19 +93,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ------------------------------------------------------------------ buscar / abrir enlaces
-    /** Buscar desde la barra: canciones o, en ese modo, el perfil de un usuario de Spotify. */
+    /** Buscar desde la barra: canciones o, en ese modo, perfiles de Spotify. */
     fun submitQuery() {
         val t = query.value.trim()
-        if (userMode.value && t.isNotEmpty() && !looksLikeLink(t)) openSpotifyUser(t) else submit(t)
+        if (userMode.value && t.isNotEmpty() && !looksLikeLink(t) && !isSpotifyProfile(t)) findPeople(t) else submit(t)
     }
 
-    /** Busca un usuario de Spotify, como si se pegara el enlace de su perfil. */
-    fun openSpotifyUser(name: String) {
-        val user = spotifyUser(name)
-        if (user == null) { toast("Eso no parece un nombre de usuario de Spotify: no lleva espacios"); return }
-        query.value = name.trim()
+    /** Busca a una persona por el nombre que se ve en Spotify: salen los perfiles que encajan y se elige uno. */
+    fun findPeople(text: String) {
+        val name = spotifyName(text)
+        if (name == null) { toast("Escribe tu nombre de Spotify o pega el enlace de tu perfil"); return }
+        query.value = text.trim()
         userMode.value = true
-        openProfile("spotify:user:" + android.net.Uri.encode(user))
+        showSearch.tryEmit(Unit)
+        searchJob?.cancel()
+        _search.value = SearchUi(loading = true, loadingText = "Buscando a «$name»…", peopleName = name)
+        searchJob = viewModelScope.launch {
+            try {
+                _search.value = SearchUi(people = Py.findSpotifyUsers(name), peopleName = name)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _search.value = SearchUi(error = messageOf(e, "No se pudo buscar en Spotify"))
+            }
+        }
+    }
+
+    /** «Soy yo»: pasa a elegir las playlists de uno de los perfiles encontrados. */
+    fun pickPerson(page: SpotifyUserPage) {
+        if (page.playlists.isEmpty()) { toast("«${page.name}» no tiene playlists públicas"); return }
+        selected.value = emptySet()
+        _search.value = _search.value.copy(profile = page)
+    }
+
+    /** Atrás en el buscador: del perfil elegido a la lista de perfiles y, si no, al principio. */
+    fun searchBack() {
+        val s = _search.value
+        if (s.profile != null && s.people != null) _search.value = s.copy(profile = null) else clearSearch()
     }
 
     /** Texto de la barra o compartido desde otra app: búsqueda o enlace de YouTube/Spotify. */
