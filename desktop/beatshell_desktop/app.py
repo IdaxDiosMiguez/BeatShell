@@ -11,6 +11,7 @@ from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QImage, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QAbstractButton,
+    QApplication,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -242,6 +243,9 @@ class MainWindow(QMainWindow):
         self.root.resized.connect(self._arrange)
         self.fx.changed.connect(self._effects_changed)
 
+        self._waiting_profile, self._clip_before = False, ""  # enlace que se está copiando en Spotify
+        QApplication.clipboard().dataChanged.connect(self._clipboard_changed)
+        QApplication.instance().applicationStateChanged.connect(self._take_copied_profile)
         covers().ready.connect(self._ambient_cover)
         self._wire()
         self._shortcuts()
@@ -380,7 +384,7 @@ class MainWindow(QMainWindow):
         m.setContentsMargins(0, 0, 0, 0)
         m.setSpacing(8)
         self.m_songs = Chip(self.t, "note", "Canciones")
-        self.m_user = Chip(self.t, "user", "Usuario de Spotify")
+        self.m_user = Chip(self.t, "user", "Perfil de Spotify")
         for chip, user in ((self.m_songs, False), (self.m_user, True)):
             chip.clicked.connect(lambda _=False, u=user: self._set_mode(u))
             m.addWidget(chip)
@@ -411,8 +415,7 @@ class MainWindow(QMainWindow):
         if self.user_mode:
             self.p_search.title.setText("Tus playlists de Spotify")
             self.p_search.sub.setText("Escribe tu nombre y elige tu perfil por la foto")
-            self.s_list.empty_text = ("¿No sales? Las cuentas nuevas llevan un código en vez del nombre.\n"
-                                      "En Spotify: tu perfil → ⋯ → Compartir → Copiar enlace, y pégalo arriba.")
+            self.s_list.empty_text = "Escribe tu nombre arriba, tal y como sale en Spotify"
         else:
             self.p_search.title.setText("Buscar")
             self.p_search.sub.setText("Canciones, o enlaces de YouTube y Spotify")
@@ -1359,16 +1362,37 @@ class MainWindow(QMainWindow):
         def done(people: list) -> None:
             if seq != self._search_seq:
                 return
-            if not people:
-                self._welcome()
-                self.p_search.title.setText(f"No encuentro a «{name}»")
-                self.p_search.sub.setText("Spotify no deja buscar personas por su nombre sin iniciar sesión")
-                self.p_search.fit()
-                return
             self.profile.show_people(name, people)
             self.show_page(PROFILE)
 
-        workers.run(spotify.find_users, name, done=done, fail=lambda e: self._search_failed(str(e), seq))
+        workers.run(spotify.find_users, name, dict(self.shell.settings.spotify_profiles), done=done, fail=lambda e: self._search_failed(str(e), seq))
+
+    def search_in_spotify(self, name: str, web: bool = False) -> None:
+        """Busca a esa persona en Spotify, que solo encuentra perfiles con la sesión iniciada.
+
+        Mientras tanto se espera a que se copie el enlace del perfil, para abrirlo aquí."""
+        from BeatShell.sources import spotify
+
+        self._waiting_profile = True
+        self._clip_before = QApplication.clipboard().text()
+        QDesktopServices.openUrl(QUrl(spotify.search_link(name, app=not web and system.spotify_installed()),
+                                      QUrl.ParsingMode.StrictMode))
+
+    def _clipboard_changed(self) -> None:
+        self._clip_before = ""  # copiado después de salir, aunque sea lo mismo que ya había
+        self._take_copied_profile()
+
+    def _take_copied_profile(self, *_a) -> None:  # noqa: ANN002
+        """Se ha copiado algo, o se ha vuelto a la app: ¿es el enlace de un perfil?"""
+        if not self._waiting_profile:
+            return
+        text = QApplication.clipboard().text()
+        kind, uid = classify(text) if text and text != self._clip_before else ("", "")
+        if kind == "spotify_user":
+            self._waiting_profile = False
+            self.raise_()
+            self.activateWindow()
+            self._open_profile(uid)
 
     def _open_profile(self, uid: str) -> None:
         from BeatShell.sources import spotify
@@ -1378,6 +1402,7 @@ class MainWindow(QMainWindow):
         self._loading_results("Leyendo el perfil de Spotify…")
 
         def done(prof) -> None:  # noqa: ANN001
+            self.shell.settings.remember_profile(prof.id, prof.name)
             if seq == self._search_seq:
                 self.profile.show_profile(prof)
                 self.show_page(PROFILE)
@@ -1540,7 +1565,9 @@ class MainWindow(QMainWindow):
         for lst in (self.s_list, self.q_list, self.c_list):
             lst.set_playing(None)
         self.home.teardown()
-        for sig, slot in ((covers().ready, self._ambient_cover), (self.fx.changed, self._effects_changed)):
+        for sig, slot in ((covers().ready, self._ambient_cover), (self.fx.changed, self._effects_changed),
+                          (QApplication.clipboard().dataChanged, self._clipboard_changed),
+                          (QApplication.instance().applicationStateChanged, self._take_copied_profile)):
             try:
                 sig.disconnect(slot)
             except (RuntimeError, TypeError):

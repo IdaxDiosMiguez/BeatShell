@@ -262,6 +262,10 @@ QComboBox QAbstractItemView {{ background: {menu}; border: 1px solid {t.border};
 QComboBox QAbstractItemView::item {{ min-height: 30px; padding: 0 8px; }}
 QSpinBox::up-button, QSpinBox::down-button {{ width: 0; border: none; }}
 
+#helpTitle {{ font-size: 16px; font-weight: 700; padding-bottom: 4px; }}
+#helpStep {{ color: {t.accent}; font-size: 14px; font-weight: 800; }}
+#helpText {{ color: {t.muted}; font-size: 14px; }}
+
 /* ---------- hojas ---------- */
 #sheetTitle {{ font-size: 20px; font-weight: 800; }}
 #sheetText {{ color: {t.muted}; font-size: 14px; }}

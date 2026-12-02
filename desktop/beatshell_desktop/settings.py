@@ -7,7 +7,7 @@ así ninguna de las dos versiones pisa los ajustes de la otra.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 
 from BeatShell.config import DATA_DIR, read_json, write_json_atomic
 
@@ -26,6 +26,7 @@ class DesktopSettings:
     reduce_glass: bool = False          # superficies opacas en vez de cristal
     low_power: bool = False             # bajo consumo con la ventana abierta
     home_tint: bool = False             # «Sonando»: toda la app con los colores de la portada
+    spotify_profiles: dict[str, str] = field(default_factory=dict)  # ya abiertos: id → nombre visible
     geometry: str = ""                  # tamaño y posición de la ventana (base64)
 
     @classmethod
@@ -43,7 +44,15 @@ class DesktopSettings:
             s.mode = "auto"
         if s.close_action not in ("background", "gaming", "quit"):
             s.close_action = "background"
+        if not isinstance(s.spotify_profiles, dict):
+            s.spotify_profiles = {}
         return s
+
+    def remember_profile(self, uid: str, name: str) -> None:
+        """Los perfiles con un código al azar solo salen por su nombre si ya se han abierto una vez."""
+        rest = [(k, v) for k, v in self.spotify_profiles.items() if k != uid]
+        self.spotify_profiles = dict([*rest[-19:], (uid, name)])
+        self.save()
 
     def save(self) -> None:
         try:

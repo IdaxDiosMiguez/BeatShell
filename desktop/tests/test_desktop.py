@@ -385,9 +385,44 @@ class Window(unittest.TestCase):
         with mock.patch("BeatShell.sources.spotify.find_users", return_value=[]):
             win._find_users("Nadie Así")
             wait(0.3)
-        self.assertIn("No encuentro", win.p_search.title.text())
-        self.assertIn("Copiar enlace", win.s_list.empty_text)
+        self.assertEqual(win.stack.currentIndex(), A.PROFILE)
+        self.assertEqual(win.profile.rows, [])
+        self.assertTrue(win.profile.find.isVisible())
         win._set_mode(False)
+
+    def test_coming_back_from_spotify_opens_the_copied_profile(self):
+        win, clip = self.win, A.QApplication.clipboard()
+        settings = win.shell.settings
+        me = Profile(id="x7k2p9q4", name="lolamar_", playlists=[("playlist:a", "Fiesta")])
+        link = "https://open.spotify.com/user/x7k2p9q4?si=1"
+        with mock.patch("BeatShell.sources.spotify.user_playlists", return_value=me) as read, \
+                mock.patch.object(A.QDesktopServices, "openUrl") as opened, \
+                mock.patch.object(A.system, "spotify_installed", return_value=True):
+            clip.setText(link)  # copiado sin haberlo pedido: no se toca
+            wait(0.1)
+            self.assertFalse(read.called)
+            win.search_in_spotify("lolamar_")
+            win.search_in_spotify("Lola Marín", web=True)
+            self.assertEqual([c.args[0].toString(A.QUrl.ComponentFormattingOption.FullyEncoded) for c in opened.call_args_list],
+                             ["spotify:search:lolamar_", "https://open.spotify.com/search/Lola%20Mar%C3%ADn/users"])
+            win._take_copied_profile()  # se vuelve sin copiar nada
+            self.assertFalse(read.called)
+            clip.setText("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M")
+            self.assertFalse(read.called)
+            clip.setText(link)
+            wait(0.3)
+            self.assertEqual(read.call_args.args[0], "x7k2p9q4")
+            self.assertEqual([r.text() for r in win.profile.rows], ["Fiesta"])
+            clip.setText("otra cosa")
+            clip.setText(link)  # ya no se espera nada
+            wait(0.1)
+            self.assertEqual(read.call_count, 1)
+        self.assertEqual(settings.spotify_profiles, {"x7k2p9q4": "lolamar_"})
+        self.assertEqual(type(settings).load().spotify_profiles, {"x7k2p9q4": "lolamar_"})
+        with mock.patch("BeatShell.sources.spotify.find_users", return_value=[me]) as find:
+            win._find_users("lolamar_")
+            wait(0.3)
+        self.assertEqual(find.call_args.args, ("lolamar_", {"x7k2p9q4": "lolamar_"}))
 
 
 class Downloads(unittest.TestCase):

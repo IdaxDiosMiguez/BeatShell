@@ -142,17 +142,69 @@ class ProfilePage(QWidget):
     def show_people(self, name: str, people: list) -> None:
         self._people = (name, people)
         lay = self._fresh()
-        self._titles(lay, "¿Cuál eres?", f"Perfiles que encajan con «{name}». Míralo por la foto y las playlists. "
-                     "Si no estás, pega el enlace de tu perfil (en Spotify: ⋯ → Compartir → Copiar enlace).")
+        if people:
+            self._titles(lay, "¿Cuál eres?", f"Perfiles que encajan con «{name}». Elige el tuyo por la foto y las playlists.")
+        else:
+            self._titles(lay, "Búscate en Spotify", f"No encuentro a «{name}» desde aquí: Spotify solo enseña los perfiles "
+                         "con la sesión iniciada.")
         for prof in people:
             n = prof.total or len(prof.playlists)
             sub = f"{prof.id} · " + ("sin playlists públicas" if not n else f"{n} playlist{'s' if n != 1 else ''}")
             strip = [prof.covers[ref] for ref, _n in prof.playlists if ref in prof.covers]
             row = _Row(self.win, prof.thumb, prof.name, sub, round_=True, check=False, strip=strip)
-            row.clicked.connect(lambda _=False, p=prof: self.show_profile(p, back=True))
+            row.clicked.connect(lambda _=False, p=prof: self._pick(p))
             lay.addWidget(row)
             self.rows.append(row)
+        if people:
+            lay.addSpacing(10)
+        lay.addWidget(self._help(name, bool(people)))
         lay.addStretch(1)
+
+    def _pick(self, prof: "Profile") -> None:
+        self.win.shell.settings.remember_profile(prof.id, prof.name)
+        self.show_profile(prof, back=True)
+
+    def _help(self, name: str, some: bool) -> QWidget:
+        """Cómo encontrarse cuando la cuenta lleva un código al azar."""
+        from . import system
+
+        app = system.spotify_installed()
+        card = QWidget(objectName="setCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        v = QVBoxLayout(card)
+        v.setContentsMargins(22, 18, 22, 20)
+        v.setSpacing(7)
+        if some:
+            v.addWidget(QLabel("¿No estás? Búscate en Spotify", objectName="helpTitle"))
+        for n, text in enumerate((
+                "Abre Spotify con el botón de abajo y entra en tu perfil.",
+                "Pulsa ⋯ → Compartir → Copiar enlace del perfil" + ("." if app else ", o copia la dirección de la página."),
+                "Vuelve aquí: tus playlists se abren solas. La próxima vez saldrás al escribir tu nombre."), 1):
+            line = QHBoxLayout()
+            line.setSpacing(12)
+            num = QLabel(str(n), objectName="helpStep")
+            num.setAlignment(Qt.AlignmentFlag.AlignTop)
+            label = QLabel(text, objectName="helpText")
+            label.setWordWrap(True)
+            line.addWidget(num)
+            line.addWidget(label, 1)
+            v.addLayout(line)
+        h = QHBoxLayout()
+        h.setContentsMargins(0, 10, 0, 0)
+        h.setSpacing(10)
+        self.find = QPushButton("Buscar en Spotify", objectName="" if some else "primary")
+        self.find.clicked.connect(lambda: self.win.search_in_spotify(name))
+        buttons = [self.find]
+        if app:
+            web = QPushButton("Usar la web")
+            web.clicked.connect(lambda: self.win.search_in_spotify(name, web=True))
+            buttons.append(web)
+        for b in buttons:
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            h.addWidget(b)
+        h.addStretch(1)
+        v.addLayout(h)
+        return card
 
     # ------------------------------------------------------------ un perfil
     def show_profile(self, prof: "Profile", back: bool = False) -> None:

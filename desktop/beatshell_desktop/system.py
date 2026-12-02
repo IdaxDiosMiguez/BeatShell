@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import ctypes
+import os
+import shutil
 import sys
+from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
@@ -89,6 +92,16 @@ def paint_titlebar(win: QWidget, dark: bool, bg: str, text: str) -> None:
         put(36, colorref(text))        # DWMWA_TEXT_COLOR
     except Exception:  # noqa: BLE001 - Windows 10 no las tiene todas
         pass
+
+
+def spotify_installed() -> bool:
+    """¿Está la app de Spotify? (si no, se usa su web)"""
+    if MAC:
+        return any((base / "Spotify.app").exists() for base in (Path("/Applications"), Path.home() / "Applications"))
+    if WIN:
+        return any(Path(os.environ.get(var, ""), sub, "Spotify.exe").is_file()
+                   for var, sub in (("APPDATA", "Spotify"), ("LOCALAPPDATA", "Microsoft/WindowsApps")))
+    return bool(shutil.which("spotify"))
 
 
 # ====================================================================== prioridad (modo gaming)
