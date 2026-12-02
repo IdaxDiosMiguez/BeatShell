@@ -254,6 +254,9 @@ class Downloader:
         self.jobs: list[DownloadJob] = []
         self._pool = ThreadPoolExecutor(max_workers=max(1, cfg.concurrent_downloads),
                                         thread_name_prefix="download")
+        self._go = threading.Event()  # sin marcar: las que no han empezado esperan (modo gaming)
+        self._go.set()
+        self._closed = False
         self._lock = threading.Lock()
 
     @property
@@ -290,7 +293,19 @@ class Downloader:
             self._pool.submit(self._run, j)
         return len(failed)
 
+    @property
+    def held(self) -> bool:
+        return not self._go.is_set()
+
+    def hold(self, on: bool) -> None:
+        """Pausa la cola: convertir a MP3 gasta mucho procesador y red. La que esté en marcha acaba."""
+        self._go.clear() if on else self._go.set()
+        for j in [j for j in self.jobs if j.status == QUEUED]:
+            self._set(j, stage="En pausa" if on else "En cola")
+
     def shutdown(self) -> None:
+        self._closed = True
+        self._go.set()
         self._pool.shutdown(wait=False, cancel_futures=True)
 
     def _set(self, job: DownloadJob, **kw) -> None:
@@ -300,6 +315,9 @@ class Downloader:
 
     def _run(self, job: DownloadJob) -> None:
         t = job.track
+        self._go.wait()
+        if self._closed:
+            return
         try:
             self._set(job, status=WORKING, stage="Buscando", progress=0.02)
             # Si ya es un archivo local no hay nada que descargar.

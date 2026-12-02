@@ -48,7 +48,7 @@ def _serve(conn, events, state, viz, volume: int) -> None:  # noqa: ANN001
     state[RATE] = eng.samplerate
     events.put(("ready", 0, eng.samplerate))
     viz_view = np.frombuffer(viz, dtype=np.float32)
-    stop = threading.Event()
+    stop, poke = threading.Event(), threading.Event()
     seq = [0]
 
     def publish() -> None:
@@ -67,7 +67,9 @@ def _serve(conn, events, state, viz, volume: int) -> None:  # noqa: ANN001
             state[UPGRADE] = _UPGRADE_CODE.get(eng.upgrade_state, 0.0)
             state[UNDERRUNS] = eng.underruns
             state[SEQ] = done
-            viz_view[:] = eng.viz_samples()
+            if not eng.economy:
+                viz_view[:] = eng.viz_samples()
+            eng.rest()
             if eng.poll_finished():
                 events.put(("finished", done, eng.error))
             if eng.poll_advanced():
@@ -75,7 +77,10 @@ def _serve(conn, events, state, viz, volume: int) -> None:  # noqa: ANN001
             if eng.upgrade_state != last_upgrade:
                 last_upgrade = eng.upgrade_state
                 events.put(("upgrade", done, last_upgrade))
-            time.sleep(1 / 60)
+            # Con la ventana abierta hace falta para el espectro; si no, con 4 veces por segundo sobra.
+            # Una orden (pausa, saltar…) despierta esto al momento.
+            poke.wait(1 / 60 if eng.active and not eng.paused and not eng.economy else 0.25)
+            poke.clear()
 
     threading.Thread(target=publish, daemon=True, name="publish").start()
     try:
@@ -92,8 +97,10 @@ def _serve(conn, events, state, viz, volume: int) -> None:  # noqa: ANN001
             except Exception as exc:  # noqa: BLE001
                 events.put(("error", n, f"{name}: {exc}"))
             seq[0] = n
+            poke.set()
     finally:
         stop.set()
+        poke.set()
         eng.close()
 
 
@@ -236,6 +243,16 @@ class AudioEngine:
     def set_eq(self, gains) -> None:  # noqa: ANN001
         """Ecualizador en directo (el proceso de audio lo aplica en el siguiente bloque)."""
         self._send("set_eq", tuple(float(g) for g in gains))
+
+    def set_economy(self, on: bool) -> None:
+        """Segundo plano y gaming: el proceso de audio gasta lo mínimo."""
+        self._send("set_economy", bool(on))
+        if on:
+            self._viz[:] = 0
+
+    @property
+    def pid(self) -> int | None:
+        return self._proc.pid
 
     def set_filters(self, chain: str) -> None:
         if chain != self._filters:

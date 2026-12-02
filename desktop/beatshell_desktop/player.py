@@ -71,7 +71,7 @@ class Player(QObject):
         self.downloader = None
         self.youtube = None
         self.extractor = None
-        self.low_power = False
+        self.low_power = self.low_window = self.window_hidden = self.gaming = False
         self.booted = False
         self._pending: tuple[Track | None, float] | None = None
 
@@ -135,6 +135,9 @@ class Player(QObject):
             workers.run(self.engine.wait_ready, fail=lambda e: self._audio_failed(str(e)))
         else:
             self._audio_failed(self.engine_error or "Audio no disponible")
+        self._apply_power()
+        if self.gaming and self.downloader is not None:
+            self.downloader.hold(True)
         if self._pending is not None:
             track, xfade = self._pending
             self._pending = None
@@ -182,14 +185,38 @@ class Player(QObject):
         if ex is not None and not ex.alive:
             workers.run(ex.start)
 
+    # Cuánto se gasta depende de tres cosas: si hay ventana, si está en «Bajo consumo» y si se juega.
     def set_low_power(self, on: bool) -> None:
-        """Segundo plano: menos despertares y el lector de YouTube se apaga en cuanto descansa."""
+        """Segundo plano (sin ventana): lo mínimo, y el lector de YouTube se apaga en cuanto descansa."""
         self.low_power = on
-        self._timer.setInterval(250 if on else 50)
         if self.extractor is not None:
             self.extractor.idle_timeout = 15 if on else 90
             if on:
                 self.extractor.stop()
+        self._apply_power()
+
+    def set_low_window(self, on: bool) -> None:
+        self.low_window = on
+        self._apply_power()
+
+    def set_window_hidden(self, on: bool) -> None:
+        self.window_hidden = on
+        self._apply_power()
+
+    def set_gaming(self, on: bool) -> None:
+        """Jugando: las descargas esperan (convertir a MP3 gasta mucho procesador y red)."""
+        self.gaming = on
+        if self.downloader is not None:
+            self.downloader.hold(on)
+        self._apply_power()
+
+    def _apply_power(self) -> None:
+        # Con 500 ms aún se encadenan las canciones sin hueco: el empalme lo hace el motor de audio.
+        self._timer.setInterval(500 if self.gaming and self.low_power else 250 if self.low_power or self.low_window
+                                or self.window_hidden else 50)
+        if self.engine is not None:
+            # Minimizar no cambia el motor: reabrir la salida de audio a cada rato se notaría.
+            self.engine.set_economy(self.low_power or self.low_window)
 
     # ================================================================ estado
     @property

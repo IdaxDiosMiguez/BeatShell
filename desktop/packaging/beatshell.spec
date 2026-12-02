@@ -14,7 +14,7 @@ DESKTOP = HERE.parent
 ROOT = DESKTOP.parent
 VENDOR_BIN = HERE / "vendor" / "bin"
 ASSETS = DESKTOP / "beatshell_desktop" / "assets"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 datas = [(str(ASSETS), "beatshell_desktop/assets")]
 datas += collect_data_files("imageio_ffmpeg")  # ffmpeg empaquetado (si no hay uno en el sistema)

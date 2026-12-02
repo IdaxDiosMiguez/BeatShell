@@ -312,6 +312,55 @@ def user_playlists(uid: str, client_id: str = "", secret: str = "") -> Profile:
                            "(en Spotify: Ajustes → Cuenta), no el nombre que se ve en el perfil") from None
 
 
+def username_guesses(name: str, limit: int = 10) -> list[str]:
+    """Nombres de usuario probables para un nombre visible: «Aldan Lema» → aldanlema, aldan.lema…
+
+    Spotify no deja buscar personas sin cuenta, pero en muchas el usuario sale del nombre. (Las más
+    nuevas llevan un código al azar: para esas hace falta el enlace del perfil.)
+    """
+    import unicodedata
+
+    raw = " ".join((name or "").strip().lstrip("@").lower().split())
+    if not raw or re.search(r"[/?#&:]", raw):
+        return []
+    plain = "".join(c for c in unicodedata.normalize("NFKD", raw) if not unicodedata.combining(c))
+    out: list[str] = []
+    for text in (raw, plain):
+        words = text.split()
+        for sep in ("", ".", "_", "-"):
+            out.append(sep.join(words))
+        if len(words) > 1:
+            out += [words[0] + words[-1], words[-1] + words[0], words[0][0] + words[-1], words[0] + words[-1][0]]
+    return [u for u in dict.fromkeys(out) if 2 <= len(u) <= 64][:limit]
+
+
+def find_users(name: str) -> list[Profile]:
+    """Perfiles públicos que encajan con un nombre (o usuario), para reconocer el propio por la foto.
+
+    Los que más se parecen al nombre escrito, primero; y antes los que tienen playlists y foto."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    problems: list[SpotifyError] = []
+
+    def look(uid: str) -> Profile | None:
+        try:
+            return _profile_page(uid)
+        except NotFound:
+            return None
+        except SpotifyError as exc:
+            problems.append(exc)
+            return None
+
+    guesses = username_guesses(name)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        found = [p for p in pool.map(look, guesses) if p is not None]
+    if not found and problems:
+        raise problems[0]  # sin red o limitando: no es que no exista
+    want = "".join(name.lower().split()).lstrip("@")
+    rank = {uid: i for i, uid in enumerate(guesses)}
+    return sorted(found, key=lambda p: (not p.playlists, p.thumb is None, "".join(p.name.lower().split()) != want, rank[p.id]))
+
+
 @dataclass
 class ImportResult:
     collections: list[Collection]

@@ -11,24 +11,37 @@ from dataclasses import asdict, dataclass, fields
 
 from BeatShell.config import DATA_DIR, read_json, write_json_atomic
 
+from .style import DEFAULT_PALETTE, MODES, OLD_THEMES, PALETTES
+
 PATH = DATA_DIR / "desktop.json"
 
 
 @dataclass
 class DesktopSettings:
-    theme: str = "auto"                 # clave de style.THEMES
-    close_action: str = "background"    # background (seguir sonando) | quit
+    palette: str = DEFAULT_PALETTE      # clave de style.PALETTES
+    mode: str = "auto"                  # auto (como el sistema) | dark | light
+    close_action: str = "background"    # background (seguir sonando) | gaming | quit
     background_tip_shown: bool = False  # el aviso de «sigo aquí» se enseña una vez
-    animations: bool = True             # barras animadas en la canción que suena
-    home_tint: bool = False             # inicio: toda la app con los colores de la portada
+    animations: bool = True             # fundidos, barritas y espectro
+    reduce_glass: bool = False          # superficies opacas en vez de cristal
+    low_power: bool = False             # bajo consumo con la ventana abierta
+    home_tint: bool = False             # «Sonando»: toda la app con los colores de la portada
     geometry: str = ""                  # tamaño y posición de la ventana (base64)
 
     @classmethod
     def load(cls) -> "DesktopSettings":
         raw = read_json(PATH, {})
+        if not isinstance(raw, dict):
+            raw = {}
+        if "palette" not in raw and raw.get("theme") in OLD_THEMES:  # de antes de las paletas
+            raw["palette"], raw["mode"] = OLD_THEMES[raw["theme"]]
         known = {f.name for f in fields(cls)}
         s = cls(**{k: v for k, v in raw.items() if k in known})
-        if s.close_action not in ("background", "quit"):
+        if s.palette not in PALETTES:
+            s.palette = DEFAULT_PALETTE
+        if s.mode not in MODES:
+            s.mode = "auto"
+        if s.close_action not in ("background", "gaming", "quit"):
             s.close_action = "background"
         return s
 

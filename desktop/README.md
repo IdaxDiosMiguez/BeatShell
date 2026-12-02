@@ -8,19 +8,23 @@ Un ejecutable para **macOS, Windows y Linux**, sin instalar Python.
 - Doble clic para escuchar. Clic derecho para encolar, añadir a una playlist o descargar.
 - Tu biblioteca a la izquierda, como en Spotify: cada playlist con su portada (o un mosaico con las
   de sus canciones), su nombre y «Playlist · autor»; al abrirla, portada grande y la de cada canción.
-- **Inicio** (pulsa el logo de BeatShell o la portada de abajo): lo que suena, minimalista. Portada
-  grande sobre su propia portada desenfocada, de qué playlist o álbum viene (púlsalo para ir), y una
-  línea de espectro fina con los colores de la portada. El botón de la gota tiñe toda la app con esos
-  colores mientras estás en el inicio; al salir vuelve tu tema.
-- **Ecualizador en directo** (botón del ecualizador en el inicio, o menú del EQ → *Personalizado*):
+- **Cristal**: la misma estética que la app de Android. Barra lateral, buscador y reproductor son
+  paneles de cristal que flotan sobre la lista, con fondo de luces del color de tu paleta. Funciona
+  igual en macOS, Windows y Linux; en macOS, además, la ventana no tiene barra de título.
+- **Sonando** (pulsa la portada de abajo): portada grande, de qué playlist o álbum viene (púlsalo
+  para ir), espectro en vivo y los colores de la portada en toda la ventana.
+- **Ecualizador en directo** (botón del ecualizador o `Ctrl/⌘ E`):
   10 bandas de ±12 dB que se arrastran mientras suena y se oyen al instante (el filtro va en el
   propio motor de audio, ~10 ms; antes cada cambio reiniciaba el stream). Gasta ~0,4 MB de RAM.
-- **Importar de Spotify** (botón **+** de «Tu biblioteca», o pegando el enlace en la barra): una
-  playlist, un álbum o un perfil entero (todas sus playlists públicas).
-- **Temas**: los mismos que en la terminal (BeatShell, Game Boy, Sunset, Ice) más claro, oscuro y
-  automático. Se cambian en vivo desde **Ajustes**.
-- **Modo segundo plano** para jugar o trabajar con música: la ventana se cierra del todo y BeatShell
-  se queda en la barra de menús / bandeja usando el mínimo de memoria y procesador.
+- **Importar de Spotify** (botón **+** de «Tu biblioteca»): pega el enlace de una playlist, un álbum
+  o un perfil, o **escribe tu nombre** tal y como sale en tu perfil. BeatShell te enseña los perfiles
+  que encajan con su foto y sus playlists, eliges el tuyo y marcas las playlists que quieras añadir.
+  Spotify no deja buscar personas sin iniciar sesión, así que se prueban las formas habituales de ese
+  nombre como usuario; si tu cuenta tiene un código aleatorio, pega el enlace de tu perfil
+  (*Perfil → ··· → Compartir → Copiar enlace*).
+- **Paletas**: Game Boy, Neón, Sunset, Ice, Mono y BeatShell, cada una en claro, oscuro o automático
+  (y Claro, que siempre lo es). Cambian toda la ventana y el icono, en vivo, desde **Ajustes**.
+- **Tres formas de gastar menos**: modo gaming, segundo plano y bajo consumo con la ventana abierta.
 - Comparte biblioteca, playlists, cola y ajustes con la versión de terminal.
 
 ## Descargar
@@ -37,28 +41,44 @@ ffmpeg y Deno ya van dentro: no hace falta instalar nada más.
 
 > La app todavía no está firmada, por eso macOS y Windows avisan la primera vez.
 
-## Segundo plano
+## Jugar o trabajar con música
 
-Pulsa la luna 🌙 del reproductor (o `Ctrl/⌘ B`). La ventana no se oculta: se destruye. La música
-sigue y BeatShell se queda como un icono en la barra de menús (macOS) o en la bandeja del sistema
-(Windows, Linux), con un menú para pausar, saltar de canción, volver a abrirlo o salir.
-
-| | Memoria total | CPU de la interfaz |
+| Modo | Qué hace | Cuándo |
 |---|---|---|
-| Ventana abierta, sonando | ~525 MB | ~7 % |
-| **Segundo plano** | **~250–320 MB** | **~0 %** |
+| **Gaming** 🎮 `Ctrl/⌘ G` | Cierra la ventana, cede el procesador al juego, el motor de audio despierta muchas menos veces y las descargas esperan | Jugando |
+| **Segundo plano** 🌙 `Ctrl/⌘ B` | Cierra la ventana; las descargas siguen | Trabajando |
+| **Bajo consumo** (Ajustes) | Con la ventana abierta, pero sin cristal ni animaciones | Con batería o en un equipo modesto |
 
-*(Medido en un Mac con Apple Silicon reproduciendo desde YouTube; la cifra alta es la app empaquetada.)*
+La ventana no se oculta: se destruye. BeatShell se queda como un icono en la barra de menús (macOS)
+o en la bandeja del sistema (Windows, Linux), con un menú para pausar, saltar de canción, activar el
+modo gaming, volver a abrirlo o salir. Al volver a abrir la ventana se sale solo del modo gaming.
+
+Procesador total (interfaz + audio + ffmpeg; 100 % = un núcleo), sonando una canción:
+
+| | Antes (0.1) | Ahora (0.2) |
+|---|---|---|
+| Ventana abierta, en una lista | 10,3 % | ~6–7 % |
+| «Sonando», con el espectro | 16,5 % | ~14 % |
+| Ventana abierta, bajo consumo | — | ~2 % |
+| Segundo plano | 5,6 % | **~1 %** |
+| **Modo gaming** | — | **~1 %** |
+
+*(Medido en un Mac con Apple Silicon. La memoria sin ventana ronda los 310–340 MB en los dos modos.)*
+
+Segundo plano y gaming gastan casi lo mismo; la diferencia es que en gaming BeatShell tiene menos
+prioridad que tu juego y no descarga nada mientras tanto.
 
 Cómo lo consigue:
 
 - La ventana y todo lo que dibuja se destruyen, y la memoria libre se devuelve al sistema.
-- YouTube se lee en un proceso aparte que se apaga en cuanto descansa (lo que más memoria deja
-  tras de sí). La canción siguiente ya está preparada antes, así que la música no lo nota.
-- El reproductor se despierta 4 veces por segundo en lugar de 20.
+- El audio se entrega en bloques grandes y ffmpeg trabaja a ráfagas: descodifica medio minuto y
+  duerme. En pausa se suelta la tarjeta de sonido y el consumo es cero.
+- YouTube se lee en un proceso aparte que se apaga en cuanto descansa. La canción siguiente ya está
+  preparada antes, así que la música no lo nota.
+- El cristal solo se vuelve a calcular cuando cambia lo que tiene debajo.
 
-Por defecto, **cerrar la ventana mientras suena música** también pasa a segundo plano (se puede
-cambiar en Ajustes). Para empezar directamente así, sin ventana:
+Por defecto, **cerrar la ventana mientras suena música** pasa a segundo plano (en Ajustes se puede
+elegir que pase a modo gaming o que salga). Para empezar directamente así, sin ventana:
 
 ```bash
 beatshell-desktop --segundo-plano "lofi hip hop"
@@ -79,8 +99,8 @@ Si BeatShell ya está abierto, volver a abrirlo lo trae al frente (no arranca ot
 | `Ctrl/⌘ S` · `Ctrl/⌘ R` | Aleatorio · repetir |
 | `Ctrl/⌘ 1…4` | Buscar · Cola · Biblioteca · Descargas |
 | `Ctrl/⌘ O` · `Ctrl/⌘ N` | Añadir carpeta de música · nueva playlist |
-| `Ctrl/⌘ D` | Modo DJ |
-| `Ctrl/⌘ B` | Segundo plano |
+| `Ctrl/⌘ D` · `Ctrl/⌘ E` | Modo DJ · ecualizador |
+| `Ctrl/⌘ G` · `Ctrl/⌘ B` | Modo gaming · segundo plano |
 | `Ctrl/⌘ ,` | Ajustes |
 | `Supr` | Quitar de la cola / de la playlist |
 
@@ -89,7 +109,7 @@ También puedes **arrastrar** carpetas, archivos de audio, `.m3u8` o enlaces a l
 
 ## Desarrollo
 
-La app de escritorio reutiliza el núcleo de BeatShell (`../src/BeatShell`) sin tocarlo; aquí
+La app de escritorio reutiliza el núcleo de BeatShell (`../src/BeatShell`); aquí
 solo vive la interfaz (Qt / PySide6).
 
 ```bash
@@ -101,22 +121,38 @@ python3 -m venv .venv
 
 ```
 beatshell_desktop/
-  shell.py     la app por encima de la ventana: temas, bandeja, segundo plano, instancia única
+  shell.py     la app por encima de la ventana: paletas, bandeja, gaming y segundo plano, instancia única
   app.py       ventana principal: barra lateral, buscador, páginas, reproductor
+  home.py      «Sonando»: portada, espectro y ecualizador
+  spotify_page.py  perfiles de Spotify: elegir el tuyo y sus playlists
+  glass.py     el cristal: desenfoque, refracción, menús, hojas y avisos
+  system.py    lo propio de cada sistema: barra de título y prioridad del proceso
+  logo.py      el logo en pixel art y sus colores por paleta
   settings_page.py  Ajustes
   player.py    cola, motor de audio, alta calidad en marcha, sin huecos, modo DJ, descargas
   extractor.py YouTube en un proceso aparte que se apaga solo
   widgets.py   listas de canciones (pintadas a mano), barras, portada, interruptores, avisos
-  style.py     temas y hoja de estilo
+  style.py     paletas y hoja de estilo
   settings.py  ajustes propios del escritorio (desktop.json)
   memory.py    medir y devolver memoria
   icons.py     iconos vectoriales
   workers.py   hilos en segundo plano → resultados en la interfaz
+tests/         pruebas de la ventana (sin pantalla ni red)
 packaging/     icono, especificación de PyInstaller, script de build y prueba de humo
 ```
 
-Variables útiles: `BEATSHELL_THEME=dark|light|beatshell|gameboy|sunset|ice` fuerza un tema; `BEATSHELL_HOME=/ruta` usa otra
+Variables útiles: `BEATSHELL_THEME=ice` (o `ice:light`, `gameboy:dark`…) fuerza una paleta; `BEATSHELL_HOME=/ruta` usa otra
 carpeta de datos (pruebas).
+
+Pruebas (desde la raíz del repositorio):
+
+```bash
+python -m unittest discover tests
+```
+
+```bash
+QT_QPA_PLATFORM=offscreen python -m unittest discover desktop/tests
+```
 
 ### Construir el ejecutable
 

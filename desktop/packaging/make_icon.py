@@ -1,40 +1,43 @@
-"""Genera el icono de la app (PNG, ICO y ICNS) a partir del logo ▚ de BeatShell."""
+"""Genera el icono de la app (PNG, ICO e ICNS): el pixel art de logo.py en la paleta por defecto."""
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-OUT = Path(__file__).resolve().parent.parent / "beatshell_desktop" / "assets"
-BG_TOP, BG_BOTTOM = (28, 22, 48), (12, 10, 20)
-PINK, CYAN = (255, 79, 216), (94, 231, 255)
+HERE = Path(__file__).resolve().parent.parent
+OUT = HERE / "beatshell_desktop" / "assets"
+
+
+def _art() -> tuple[list[str], tuple[str, str, str, str]]:
+    """El dibujo y los colores, sin cargar Qt (esto corre también donde no hay pantalla)."""
+    src = (HERE / "beatshell_desktop" / "logo.py").read_text("utf-8")
+    ns: dict = {}
+    start = src.index("ART = ")
+    exec(src[start:src.index("def paint(")], ns)  # noqa: S102 - código propio del repositorio
+    return ns["ART"], ns["COLORS"]["gameboy"]
 
 
 def draw(size: int = 1024) -> Image.Image:
-    s = size
-    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    # fondo: degradado vertical dentro de un cuadrado redondeado (margen estilo macOS)
-    pad = int(s * 0.1)
-    grad = Image.new("RGBA", (s, s))
-    gd = ImageDraw.Draw(grad)
-    for y in range(s):
-        t = y / (s - 1)
-        gd.line([(0, y), (s, y)], fill=tuple(int(a + (b - a) * t) for a, b in zip(BG_TOP, BG_BOTTOM)) + (255,))
-    mask = Image.new("L", (s, s), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([pad, pad, s - pad, s - pad], radius=int(s * 0.18), fill=255)
-    img.paste(grad, (0, 0), mask)
-    # ▚ en pixel art: dos bloques en diagonal
+    art, (prompt, pads, band, bg) = _art()
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    inner = s - 2 * pad
-    cell = int(inner * 0.3)
-    gap = int(inner * 0.015)
-    cx = cy = s // 2
-    r = int(cell * 0.12)
-    d.rounded_rectangle([cx - gap // 2 - cell, cy - gap // 2 - cell, cx - gap // 2, cy - gap // 2],
-                        radius=r, fill=PINK)
-    d.rounded_rectangle([cx + gap // 2, cy + gap // 2, cx + gap // 2 + cell, cy + gap // 2 + cell],
-                        radius=r, fill=CYAN)
+    # Cuadrado redondeado con el margen que usan los iconos de macOS
+    pad = round(size * 0.098)
+    big = Image.new("L", (size * 2, size * 2), 0)
+    ImageDraw.Draw(big).rounded_rectangle([pad * 2, pad * 2, (size - pad) * 2, (size - pad) * 2],
+                                          radius=size * 0.185 * 2, fill=255)
+    img.paste(Image.new("RGBA", (size, size), bg), (0, 0), big.resize((size, size), Image.LANCZOS))
+    cell = int((size - 2 * pad) * 20 / 28 / len(art[0]))
+    ox, oy = (size - cell * len(art[0])) // 2, (size - cell * len(art)) // 2
+    colors = {"P": prompt, "C": pads, "W": band}
+    for y, row in enumerate(art):
+        for x, ch in enumerate(row):
+            if ch in colors:
+                d.rectangle([ox + x * cell, oy + y * cell, ox + (x + 1) * cell - 1, oy + (y + 1) * cell - 1],
+                            fill=colors[ch])
     return img
 
 
@@ -48,4 +51,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

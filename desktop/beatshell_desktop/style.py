@@ -13,7 +13,7 @@ from PySide6.QtGui import QColor, QGuiApplication, QPalette
 class Theme:
     dark: bool
     bg: str
-    side: str
+    side: str         # superficies opacas (sin cristal)
     hover: str
     selected: str
     border: str
@@ -24,18 +24,26 @@ class Theme:
     accent2: str
     accent_text: str
     error: str
+    solid: str = "#1e1e27"          # el cristal sin transparencia
+    lights: tuple[str, ...] = ()    # luces del fondo, de arriba abajo
+    on_cover: str = "#ffffff"       # acento vivo para dibujar sobre una portada oscurecida
 
+    # --- cristal: colores con alfa que salen de los anteriores
+    def glass(self, strong: bool = False) -> QColor:
+        c = QColor(_mix(self.bg, self.solid, 0.6) if self.dark else _mix(self.bg, "#ffffff", 0.7))
+        c.setAlphaF((0.74 if strong else 0.44) if self.dark else (0.78 if strong else 0.50))
+        return c
 
-DARK = Theme(
-    dark=True, bg="#0e0e11", side="#0a0a0c", hover="#18181d", selected="#212128",
-    border="#1c1c22", text="#f2f2f5", muted="#8d8d99", faint="#55555f",
-    accent="#ff4fd8", accent2="#5ee7ff", accent_text="#16060f", error="#ff5c7a",
-)
-LIGHT = Theme(
-    dark=False, bg="#ffffff", side="#f6f6f8", hover="#f0f0f3", selected="#e9e9ef",
-    border="#e7e7ec", text="#141418", muted="#6c6c78", faint="#a6a6b0",
-    accent="#d81fb6", accent2="#0aa2c8", accent_text="#ffffff", error="#d93355",
-)
+    def frost(self, k: float = 1.0) -> QColor:
+        """Tarjetas, botones y filas dentro del contenido: translúcidas, sin desenfocar nada."""
+        c = QColor(self.text if self.dark else "#ffffff")
+        c.setAlphaF(min(1.0, (0.075 if self.dark else 0.58) * k))
+        return c
+
+    def hairline(self) -> QColor:
+        c = QColor(self.text)
+        c.setAlphaF(0.12 if self.dark else 0.09)
+        return c
 
 
 def _mix(a: str, b: str, t: float) -> str:
@@ -44,29 +52,66 @@ def _mix(a: str, b: str, t: float) -> str:
         (ca.red(), cb.red()), (ca.green(), cb.green()), (ca.blue(), cb.blue()))))
 
 
-def _retro(bg: str, side: str, hover: str, selected: str, text: str, accent: str, accent2: str,
-           error: str) -> Theme:
-    """Los temas de la versión de terminal, con los neutros derivados de sus colores."""
-    return Theme(dark=True, bg=bg, side=side, hover=hover, selected=selected,
-                 border=_mix(bg, text, 0.07), text=text, muted=_mix(text, bg, 0.42),
-                 faint=_mix(text, bg, 0.64), accent=accent, accent2=accent2,
-                 accent_text=_mix(bg, "#000000", 0.3), error=error)
+def _dark(bg: str, solid: str, text: str, muted: str, faint: str, accent: str, accent_text: str,
+          *lights: str) -> Theme:
+    return Theme(dark=True, bg=bg, side=_mix(bg, solid, 0.45), hover=_mix(bg, solid, 0.75), selected=solid,
+                 border=_mix(bg, text, 0.10), text=text, muted=muted, faint=faint, accent=accent,
+                 accent2=lights[1], accent_text=accent_text, error="#ff7a92", solid=solid, lights=lights,
+                 on_cover=accent)
 
 
-# Los mismos temas que BeatShell en la terminal (más claro/oscuro neutros).
-THEMES: dict[str, tuple[str, Theme | None]] = {
-    "auto": ("Automático", None),
-    "dark": ("Oscuro", DARK),
-    "light": ("Claro", LIGHT),
-    "beatshell": ("BeatShell", _retro("#0f0b1e", "#0b0817", "#171233", "#241b48",
-                                      "#ece6ff", "#ff4fd8", "#5ee7ff", "#ff5c7a")),
-    "gameboy": ("Game Boy", _retro("#0f1f0f", "#0b170b", "#163016", "#244a24",
-                                   "#c4dc8c", "#9bbc0f", "#e0f8d0", "#f87858")),
-    "sunset": ("Sunset", _retro("#1a0f12", "#140b0e", "#26151b", "#3a1e24",
-                                "#fff1e0", "#ff8a3d", "#ff4f6d", "#ff5c7a")),
-    "ice": ("Ice", _retro("#0a1020", "#070c18", "#111a30", "#1a2644",
-                          "#e6f1ff", "#5ab8ff", "#a78bfa", "#ff7a90")),
+def _light(bg: str, hover: str, text: str, muted: str, faint: str, accent: str, on_cover: str,
+           *lights: str) -> Theme:
+    return Theme(dark=False, bg=bg, side=_mix(bg, "#ffffff", 0.6), hover=hover, selected=_mix(hover, text, 0.05),
+                 border=_mix(bg, text, 0.10), text=text, muted=muted, faint=faint, accent=accent,
+                 accent2=_mix(lights[1], text, 0.25), accent_text="#ffffff", error="#c62347", solid="#ffffff",
+                 lights=lights, on_cover=on_cover)
+
+
+NEON_DARK = _dark("#0b0b10", "#1e1e27", "#f5f5f8", "#b4b4c0", "#8e8e9b", "#ff4fd8", "#16060f",
+                  "#ff4fd8", "#5ee7ff", "#7a5cff")
+NEON_LIGHT = _light("#f6f5fa", "#e9e8f0", "#131318", "#55555f", "#6a6a76", "#c916a8", "#ff4fd8",
+                    "#ff4fd8", "#5ee7ff", "#7a5cff")
+
+# Las mismas paletas que la app de Android (ui/Theme.kt), con su versión oscura y clara, más la
+# violeta de la terminal. (nombre, oscura, clara)
+PALETTES: dict[str, tuple[str, Theme, Theme]] = {
+    "gameboy": ("Game Boy",
+                _dark("#0a170a", "#1b2f1b", "#ebf7dc", "#b7cca2", "#91a97e", "#9bbc0f", "#0d1a0d",
+                      "#9bbc0f", "#c4dc8c", "#4c8a3c"),
+                _light("#edf5df", "#dce8c8", "#14240f", "#42563a", "#576a4d", "#3d6711", "#9bbc0f",
+                       "#9bbc0f", "#c4dc8c", "#4c8a3c")),
+    "neon": ("Neón", NEON_DARK, NEON_LIGHT),
+    "sunset": ("Sunset",
+               _dark("#160b0e", "#2c191e", "#fff3e6", "#dbc1b6", "#b0948a", "#ff8a3d", "#241006",
+                     "#ff8a3d", "#ffe066", "#ff4f6d"),
+               _light("#fff5ec", "#f6e4d6", "#2a1410", "#694a3f", "#7a5d52", "#b0450a", "#ff8a3d",
+                      "#ff8a3d", "#ffe066", "#ff4f6d")),
+    "ice": ("Ice",
+            _dark("#080e1c", "#17223b", "#eaf3ff", "#b3c3db", "#899bb7", "#5ab8ff", "#04182b",
+                  "#5ab8ff", "#7ff0d8", "#a78bfa"),
+            _light("#eff5fd", "#dde8f6", "#0b1830", "#43536d", "#596983", "#0b62b2", "#5ab8ff",
+                   "#5ab8ff", "#7ff0d8", "#a78bfa")),
+    "mono": ("Mono",
+             _dark("#0b0b0d", "#1f1f23", "#f5f5f7", "#b6b6be", "#8f8f98", "#ffffff", "#0b0b0d",
+                   "#9a9aa6", "#6c6c78", "#83838f"),
+             _light("#f6f6f7", "#e8e8ea", "#131316", "#55555c", "#6a6a72", "#1b1b1f", "#ffffff",
+                    "#a5a5af", "#c5c5cd", "#8e8e9b")),
+    "beatshell": ("BeatShell",
+                  _dark("#0f0b1e", "#241b48", "#ece6ff", "#b9afd8", "#958bb8", "#ff4fd8", "#16060f",
+                        "#7a5cff", "#ff4fd8", "#5ee7ff"),
+                  _light("#f3effd", "#e4ddf6", "#1b1236", "#51476e", "#665c83", "#a3149a", "#ff4fd8",
+                         "#7a5cff", "#ff4fd8", "#5ee7ff")),
+    "light": ("Claro", NEON_LIGHT, NEON_LIGHT),  # clara siempre
 }
+MODES = {"auto": "Automático", "dark": "Oscuro", "light": "Claro"}
+DEFAULT_PALETTE = "gameboy"
+
+#: Los temas de antes (y `BEATSHELL_THEME`) → (paleta, modo)
+OLD_THEMES = {"auto": (DEFAULT_PALETTE, "auto"), "dark": ("neon", "dark"), "light": ("neon", "light"),
+              "beatshell": ("beatshell", "dark"), "gameboy": ("gameboy", "dark"),
+              "sunset": ("sunset", "dark"), "ice": ("ice", "dark"), "neon": ("neon", "dark"),
+              "mono": ("mono", "dark")}
 
 
 def system_is_light() -> bool:
@@ -76,12 +121,11 @@ def system_is_light() -> bool:
         return False
 
 
-def current(pref: str = "auto") -> Theme:
+def current(palette_key: str = DEFAULT_PALETTE, mode: str = "auto") -> Theme:
     """Una copia del tema (la app la modifica en el sitio al cambiar de tema en vivo)."""
-    base = THEMES.get(pref, THEMES["auto"])[1]
-    if base is None:
-        base = LIGHT if system_is_light() else DARK
-    return replace(base)
+    _name, dark, light = PALETTES.get(palette_key, PALETTES[DEFAULT_PALETTE])
+    use_light = mode == "light" or (mode != "dark" and system_is_light())
+    return replace(light if use_light else dark)
 
 
 def assign(target: Theme, source: Theme) -> None:
@@ -125,111 +169,105 @@ def _arrow(color: str) -> str:
         return ""
 
 
+def rgba(c: QColor) -> str:
+    return f"rgba({c.red()},{c.green()},{c.blue()},{c.alphaF():.3f})"
+
+
 def qss(t: Theme) -> str:
+    """Casi todo el dibujo (fondo, cristal, listas) lo hacen los widgets; aquí, lo demás.
+
+    Las superficies son translúcidas: lo que se ve detrás es siempre el fondo ambiental."""
     arrow = _arrow(t.muted)
+    frost, frost2, line = rgba(t.frost()), rgba(t.frost(1.9 if t.dark else 1.35)), rgba(t.hairline())
+    menu = t.solid
+    menu_sel = _mix(t.solid, t.text, 0.09)
     return f"""
 * {{ outline: none; }}
 QWidget {{ color: {t.text}; font-size: 13px; }}
-QMainWindow, #content {{ background: {t.bg}; }}
-QToolTip {{ background: {t.selected}; color: {t.text}; border: none; padding: 5px 8px;
-            border-radius: 6px; }}
+QMainWindow {{ background: {t.bg}; }}
+QToolTip {{ background: {menu}; color: {t.text}; border: 1px solid {t.border}; padding: 6px 10px;
+            border-radius: 8px; }}
 
 /* ---------- barra lateral ---------- */
-#sidebar {{ background: {t.side}; border-right: 1px solid {t.border}; }}
-#brand {{ font-size: 15px; font-weight: 700; letter-spacing: 0.5px; padding: 2px 4px; }}
-#brandDot {{ color: {t.accent}; font-size: 15px; font-weight: 800; }}
-#brandButton {{ background: transparent; border: none; border-radius: 8px; }}
-#brandButton:hover {{ background: {t.hover}; }}
-#homeTool {{ background: transparent; border: none; padding: 6px; border-radius: 18px; }}
-#homeTool:hover {{ background: rgba(127,127,127,0.16); }}
-#homeTool:checked {{ background: rgba(127,127,127,0.24); }}
-QPushButton#nav {{ text-align: left; padding: 8px 10px; border: none; border-radius: 8px;
-                   color: {t.muted}; font-weight: 600; background: transparent; }}
-QPushButton#nav:hover {{ color: {t.text}; background: {t.hover}; }}
-QPushButton#nav:checked {{ color: {t.text}; background: {t.selected}; }}
-#sectionTitle {{ color: {t.faint}; font-size: 11px; font-weight: 700; letter-spacing: 1px;
-                 padding: 4px 4px 2px 4px; }}
+#brand {{ font-size: 16px; font-weight: 800; }}
+#sectionTitle {{ color: {t.text}; font-size: 15px; font-weight: 700; padding: 2px 4px; }}
 QListWidget#collections {{ background: transparent; border: none; }}
-QListWidget#collections::item {{ padding: 6px 8px; border-radius: 7px; color: {t.muted}; }}
-QListWidget#collections::item:hover {{ background: {t.hover}; color: {t.text}; }}
-QListWidget#collections::item:selected {{ background: {t.selected}; color: {t.text}; }}
 
-/* ---------- cabecera y buscador ---------- */
-QLineEdit#search {{ background: {t.hover}; border: 1px solid transparent; border-radius: 10px;
-                    padding: 9px 12px 9px 4px; font-size: 14px; selection-background-color: {t.accent};
-                    selection-color: {t.accent_text}; }}
-QLineEdit#search:focus {{ border: 1px solid {t.faint}; background: {t.bg}; }}
-QLineEdit#filter {{ background: transparent; border: none; border-bottom: 1px solid {t.border};
-                    padding: 6px 2px; }}
-QLineEdit#filter:focus {{ border-bottom: 1px solid {t.accent}; }}
-#pageTitle {{ font-size: 26px; font-weight: 800; }}
-#pageSub {{ color: {t.muted}; }}
+/* ---------- títulos ---------- */
+#pageTitle {{ font-size: 34px; font-weight: 800; }}
+#pageSub {{ color: {t.muted}; font-size: 14px; }}
 #heroTitle {{ font-size: 44px; font-weight: 800; }}
-#heroKind {{ font-size: 12px; font-weight: 600; color: {t.text}; }}
-#empty {{ color: {t.faint}; font-size: 14px; }}
+#heroKind {{ font-size: 13px; font-weight: 700; color: {t.accent}; }}
 
-QPushButton {{ border: none; border-radius: 9px; padding: 7px 16px; font-weight: 600;
-               background: {t.hover}; color: {t.text}; }}
-QPushButton:hover {{ background: {t.selected}; }}
+QLineEdit {{ selection-background-color: {t.accent}; selection-color: {t.accent_text}; }}
+QLineEdit#search {{ background: transparent; border: none; font-size: 15px; }}
+QLineEdit#filter {{ background: {frost}; border: 1px solid {line}; border-radius: 20px;
+                    padding: 0 14px; min-height: 40px; max-height: 40px; }}
+QLineEdit#filter:focus {{ border-color: {t.accent}; }}
+
+/* ---------- botones ---------- */
+QPushButton {{ border: 1px solid {line}; border-radius: 21px; padding: 0 20px; min-height: 40px; max-height: 40px;
+               font-weight: 600; font-size: 14px; background: {frost}; color: {t.text}; }}
+QPushButton:hover {{ background: {frost2}; }}
+QPushButton:pressed {{ background: {frost}; }}
 QPushButton:disabled {{ color: {t.faint}; }}
-QPushButton#primary {{ background: {t.accent}; color: {t.accent_text}; }}
-QPushButton#primary:hover {{ background: {t.accent}; color: {t.accent_text}; border: 1px solid {t.text}; }}
+QPushButton:focus {{ border-color: {t.accent}; }}
+QPushButton#primary {{ background: {t.accent}; color: {t.accent_text}; border-color: {t.accent}; }}
+QPushButton#primary:hover {{ background: {_mix(t.accent, t.text, 0.14)}; }}
+QPushButton#danger {{ background: {t.error}; color: {'#2a0610' if t.dark else '#ffffff'}; border-color: {t.error}; }}
+QToolButton {{ border: none; background: transparent; border-radius: 18px; padding: 8px; }}
+QToolButton:hover {{ background: {frost2}; }}
+QToolButton:focus {{ background: {frost}; }}
+QToolButton::menu-indicator {{ image: none; width: 0; }}
 
 /* ---------- listas ---------- */
 QListView {{ background: transparent; border: none; }}
-QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
-QScrollBar::handle:vertical {{ background: {t.selected}; border-radius: 3px; min-height: 30px; }}
+QScrollBar:vertical {{ background: transparent; width: 9px; margin: 84px 2px 112px 0; }}
+QListWidget#collections QScrollBar:vertical, #sheet QScrollBar:vertical {{ margin: 2px 0; width: 7px; }}
+QScrollBar::handle:vertical {{ background: {rgba(t.hairline())}; border-radius: 3px; min-height: 36px; }}
 QScrollBar::handle:vertical:hover {{ background: {t.faint}; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 QScrollBar:horizontal {{ height: 0; }}
 
 /* ---------- reproductor ---------- */
-#player {{ background: {t.side}; border-top: 1px solid {t.border}; }}
 #nowTitle {{ font-size: 14px; font-weight: 700; }}
-#player QToolButton {{ border-radius: 16px; padding: 6px; }}
 #nowArtist {{ color: {t.muted}; }}
-#time {{ color: {t.faint}; font-size: 11px; }}
-QToolButton {{ border: none; background: transparent; border-radius: 8px; padding: 4px; }}
-QToolButton:hover {{ background: {t.hover}; }}
-QToolButton::menu-indicator {{ image: none; width: 0; }}
+#time {{ color: {t.muted}; font-size: 11px; }}
 
-/* ---------- menús y diálogos ---------- */
-QMenu {{ background: {t.selected}; border: 1px solid {t.border}; border-radius: 10px; padding: 5px; }}
-QMenu::item {{ padding: 7px 22px 7px 12px; border-radius: 6px; }}
-QMenu::item:selected {{ background: {t.hover if not t.dark else '#2c2c35'}; }}
+/* ---------- menús ---------- */
+QMenu {{ background: transparent; border: none; padding: 8px; }}
+QMenu::item {{ padding: 9px 26px 9px 14px; border-radius: 10px; font-size: 13px; }}
+QMenu::item:selected {{ background: {frost2}; }}
 QMenu::item:disabled {{ color: {t.faint}; }}
-QMenu::separator {{ height: 1px; background: {t.border}; margin: 4px 6px; }}
+QMenu::separator {{ height: 1px; background: {line}; margin: 5px 10px; }}
 QMenu::indicator {{ width: 0; }}
-QInputDialog, QMessageBox {{ background: {t.bg}; }}
-QDialog QLineEdit {{ background: {t.hover}; border: 1px solid {t.border}; border-radius: 8px; padding: 7px; }}
+QMenu#tray {{ background: {menu}; }}
 
 /* ---------- ajustes ---------- */
-QScrollArea#settings, #settingsBody {{ background: {t.bg}; border: none; }}
-#setSection {{ font-size: 16px; font-weight: 800; padding-top: 18px; }}
-#setCard {{ background: {t.side}; border: 1px solid {t.border}; border-radius: 12px; }}
-#setLabel {{ font-weight: 600; }}
+QScrollArea, #settingsBody {{ background: transparent; border: none; }}
+#setSection {{ font-size: 15px; font-weight: 700; color: {t.muted}; padding: 20px 0 2px 16px; }}
+#setCard {{ background: {frost}; border: 1px solid {line}; border-radius: 24px; }}
+#setLabel {{ font-weight: 600; font-size: 14px; }}
 #setHint {{ color: {t.muted}; font-size: 12px; }}
-#setRowSep {{ background: {t.border}; max-height: 1px; min-height: 1px; }}
-QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit#setField {{
-    background: {t.hover}; border: 1px solid {t.border}; border-radius: 8px; padding: 6px 10px;
-    min-height: 18px; selection-background-color: {t.accent}; selection-color: {t.accent_text}; }}
-QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, QLineEdit#setField:hover {{ border-color: {t.faint}; }}
-QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QLineEdit#setField:focus {{ border-color: {t.accent}; }}
-QComboBox::drop-down {{ border: none; width: 22px; }}
-QComboBox::down-arrow {{ image: url("{arrow}"); width: 12px; height: 12px; margin-right: 8px; }}
-QComboBox QAbstractItemView {{ background: {t.selected}; border: 1px solid {t.border}; border-radius: 8px;
-    padding: 4px; outline: none; selection-background-color: {t.hover if not t.dark else _mix(t.selected, t.text, 0.08)}; }}
-QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
-    width: 0; border: none; }}
-QCheckBox {{ spacing: 10px; }}
-QCheckBox::indicator {{ width: 34px; height: 20px; border-radius: 10px; background: {t.selected};
-    border: 1px solid {t.border}; }}
-QCheckBox::indicator:checked {{ background: {t.accent}; border-color: {t.accent}; }}
+#setRowSep {{ background: {line}; max-height: 1px; min-height: 1px; border: none; }}
+QComboBox, QSpinBox, QLineEdit#setField {{
+    background: {frost}; border: 1px solid {line}; border-radius: 14px; padding: 7px 14px; min-height: 18px; }}
+QComboBox:hover, QSpinBox:hover, QLineEdit#setField:hover {{ background: {frost2}; }}
+QComboBox:focus, QSpinBox:focus, QLineEdit#setField:focus {{ border-color: {t.accent}; }}
+QComboBox::drop-down {{ border: none; width: 26px; }}
+QComboBox::down-arrow {{ image: url("{arrow}"); width: 12px; height: 12px; margin-right: 10px; }}
+QComboBox QAbstractItemView {{ background: {menu}; border: 1px solid {t.border}; border-radius: 12px;
+    padding: 5px; outline: none; selection-background-color: {menu_sel}; selection-color: {t.text}; }}
+QComboBox QAbstractItemView::item {{ min-height: 30px; padding: 0 8px; }}
+QSpinBox::up-button, QSpinBox::down-button {{ width: 0; border: none; }}
 
-#toast {{ background: {t.text}; color: {t.bg}; border-radius: 10px; padding: 10px 16px;
-          font-weight: 600; }}
-#toast[error="true"] {{ background: {t.error}; color: #ffffff; }}
+/* ---------- hojas ---------- */
+#sheetTitle {{ font-size: 20px; font-weight: 800; }}
+#sheetText {{ color: {t.muted}; font-size: 14px; }}
+QLineEdit#sheetField {{ background: {frost}; border: 1px solid {line}; border-radius: 16px; padding: 0 16px;
+                        min-height: 44px; font-size: 15px; }}
+QLineEdit#sheetField:focus {{ border-color: {t.accent}; }}
 """
 
 
@@ -258,4 +296,6 @@ def cover_theme(base: Theme, primary: QColor, secondary: QColor) -> Theme:
     return Theme(dark=base.dark, bg=bg, side=side, hover=hover, selected=sel, border=border,
                  text=base.text, muted=_mix(base.text, bg, 0.40), faint=_mix(base.text, bg, 0.62),
                  accent=acc[0].name(), accent2=acc[1].name(),
-                 accent_text="#111111" if lum > 0.55 else "#ffffff", error=base.error)
+                 accent_text="#111111" if lum > 0.42 else "#ffffff", error=base.error,
+                 solid=sel if base.dark else "#ffffff", lights=(acc[0].name(), acc[1].name(), acc[0].name()),
+                 on_cover=_hsv(primary, max(primary.getHsvF()[1], 0.45), 0.95))

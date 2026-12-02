@@ -1,7 +1,8 @@
-"""Página de Ajustes: apariencia, segundo plano, reproducción, descargas y Spotify."""
+"""Página de Ajustes: color, rendimiento y gaming, reproducción, descargas y Spotify."""
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
@@ -11,7 +12,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -26,7 +26,7 @@ from BeatShell import eq
 from BeatShell.config import DATA_DIR
 
 from . import __version__, style, workers
-from .widgets import Switch, ThemeCard
+from .widgets import Chip, PaletteCard, Switch
 
 if TYPE_CHECKING:
     from .shell import Shell
@@ -43,13 +43,13 @@ class SettingsPage(QScrollArea):
         body = QWidget(objectName="settingsBody")
         self.setWidget(body)
         self.v = QVBoxLayout(body)
-        self.v.setContentsMargins(28, 18, 28, 32)
-        self.v.setSpacing(8)
+        self.v.setContentsMargins(30, 82, 34, 132)
+        self.v.setSpacing(6)
         title = QLabel("Ajustes", objectName="pageTitle")
         self.v.addWidget(title)
 
         self._appearance()
-        self._background()
+        self._performance()
         self._playback()
         self._downloads()
         self._spotify()
@@ -62,14 +62,16 @@ class SettingsPage(QScrollArea):
     # ------------------------------------------------------------ piezas
     def _section(self, name: str, hint: str = "") -> QVBoxLayout:
         self.v.addWidget(QLabel(name, objectName="setSection"))
+        card = QFrame(objectName="setCard")
+        card.setMaximumWidth(860)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(20, 8, 20, 8)
+        lay.setSpacing(0)
         if hint:
             h = QLabel(hint, objectName="setHint")
             h.setWordWrap(True)
-            self.v.addWidget(h)
-        card = QFrame(objectName="setCard")
-        lay = QVBoxLayout(card)
-        lay.setContentsMargins(18, 8, 18, 8)
-        lay.setSpacing(0)
+            h.setContentsMargins(0, 8, 0, 4)
+            lay.addWidget(h)
         self.v.addWidget(card)
         return lay
 
@@ -118,56 +120,79 @@ class SettingsPage(QScrollArea):
 
     # ------------------------------------------------------------ secciones
     def _appearance(self) -> None:
-        lay = self._section("Apariencia", "Los mismos temas que BeatShell en la terminal. "
-                                          "«Automático» sigue el modo claro u oscuro del sistema.")
+        sh = self.shell
+        lay = self._section("Color", "Cambia toda la ventana y también el icono de la app.")
         grid_w = QWidget()
-        grid = QGridLayout(grid_w)
-        grid.setContentsMargins(0, 12, 0, 10)
-        grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(10)
-        self.cards: list[ThemeCard] = []
-        for i, (key, (name, th)) in enumerate(style.THEMES.items()):
-            card = ThemeCard(key, name, th, self.t)
-            card.setChecked(key == self.shell.theme_key)
-            card.clicked.connect(lambda _=False, k=key: self._pick_theme(k))
-            grid.addWidget(card, i // 4, i % 4)
+        grid = QHBoxLayout(grid_w)
+        grid.setContentsMargins(0, 8, 0, 10)
+        grid.setSpacing(4)
+        self.cards: list[PaletteCard] = []
+        for key, (name, _d, _l) in style.PALETTES.items():
+            card = PaletteCard(key, name, self.t)
+            card.clicked.connect(lambda _=False, k=key: sh.set_theme(palette=k))
+            grid.addWidget(card)
             self.cards.append(card)
-        grid.setColumnStretch(4, 1)
+        grid.addStretch(1)
         lay.addWidget(grid_w)
-        self._row(lay, "Animaciones", self._switch(self.shell.settings.animations, self._set_anim),
-                  "Las barritas que bailan junto a la canción que suena.")
 
-    def _pick_theme(self, key: str) -> None:
-        self.shell.set_theme(key)
+        modes = QWidget()
+        h = QHBoxLayout(modes)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(8)
+        self.mode_chips: dict[str, Chip] = {}
+        for key, name in style.MODES.items():
+            c = Chip(self.t, "", name)
+            c.clicked.connect(lambda _=False, k=key: sh.set_theme(mode=k))
+            h.addWidget(c)
+            self.mode_chips[key] = c
+        self._row(lay, "Aspecto", modes, "«Automático» sigue el modo claro u oscuro de tu sistema.")
+        self.glass_switch = self._switch(sh.settings.reduce_glass, lambda on: sh.set_effects(reduce_glass=on))
+        self._row(lay, "Reducir transparencia", self.glass_switch,
+                  "Cambia el cristal por superficies opacas: se lee mejor y gasta algo menos.")
+        self.anim_switch = self._switch(sh.settings.animations, lambda on: sh.set_effects(animations=on))
+        self._row(lay, "Animaciones", self.anim_switch,
+                  "El espectro, los fundidos entre portadas y las barritas de la canción que suena.")
+        self.sync()
+
+    def sync(self) -> None:
+        """Pone los controles como están los ajustes (los puede haber cambiado un atajo)."""
+        sh = self.shell
         for c in self.cards:
-            c.setChecked(c.key == key)
+            c.setChecked(c.key == sh.palette_key)
+        for key, c in self.mode_chips.items():
+            c.setChecked(key == sh.mode)
+            c.setEnabled(sh.palette_key != "light")  # «Claro» es clara siempre
 
-    def _set_anim(self, on: bool) -> None:
-        self.shell.settings.animations = on
-        self.shell.settings.save()
-        if self.shell.win is not None:
-            self.shell.win._mark_playing()
-
-    def _background(self) -> None:
-        lay = self._section(
-            "Segundo plano",
-            "Para jugar o trabajar con música de fondo: la ventana se cierra del todo, la música "
-            "sigue y BeatShell se queda en la barra de menús (bandeja del sistema en Windows y Linux) "
-            "usando el mínimo de memoria y procesador. Para volver, pulsa su icono.")
-        go = QPushButton("Pasar a segundo plano")
-        go.setObjectName("primary")
+    def _performance(self) -> None:
+        sh = self.shell
+        lay = self._section("Rendimiento")
+        game = QPushButton("Activar")
+        game.setObjectName("primary")
+        game.setCursor(Qt.CursorShape.PointingHandCursor)
+        game.clicked.connect(sh.go_gaming)
+        self._row(lay, "Modo gaming", game,
+                  "Para jugar con música: cierra la ventana del todo, cede el procesador a tu juego, despierta el "
+                  "equipo lo mínimo y deja las descargas para después. La música y sus ajustes siguen igual. "
+                  "Vuelves desde el icono de la " + ("barra de menús" if sys.platform == "darwin" else "bandeja")
+                  + ". Atajo: Ctrl+G (⌘G en Mac).")
+        go = QPushButton("Activar")
         go.setCursor(Qt.CursorShape.PointingHandCursor)
-        go.clicked.connect(self.shell.go_background)
-        self._row(lay, "Ahora", go, "Atajo: Ctrl+B (⌘B en Mac).")
+        go.clicked.connect(sh.go_background)
+        self._row(lay, "Segundo plano", go,
+                  "También cierra la ventana y gasta muy poco, pero las descargas siguen. Para trabajar con música "
+                  "de fondo. Atajo: Ctrl+B (⌘B en Mac).")
+        self._row(lay, "Bajo consumo con la ventana abierta",
+                  self._switch(sh.settings.low_power, lambda on: sh.set_effects(low_power=on)),
+                  "Sin cristal ni animaciones y con el motor de audio en modo económico. Va bien con batería o en "
+                  "equipos modestos. El ecualizador y la pausa tardan unas décimas más en oírse.")
         self._row(lay, "Al cerrar la ventana con música sonando",
-                  self._combo([("background", "Seguir sonando en segundo plano"),
-                               ("quit", "Salir de BeatShell")],
-                              self.shell.settings.close_action, self._set_close, 300))
+                  self._combo([("background", "Seguir en segundo plano"), ("gaming", "Pasar a modo gaming"),
+                               ("quit", "Salir de BeatShell")], sh.settings.close_action, self._set_close, 260))
         self.mem_label = QLabel("…", objectName="setHint")
         self.mem_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.mem_label.setMinimumWidth(260)
         self._row(lay, "Memoria en uso ahora", self.mem_label,
-                  "La interfaz, el audio y el lector de YouTube (que se apaga solo cuando descansa).")
+                  "La ventana, el audio y el lector de YouTube (que se apaga solo cuando descansa).")
 
     def _set_close(self, value: str) -> None:
         self.shell.settings.close_action = value
@@ -186,7 +211,7 @@ class SettingsPage(QScrollArea):
         lay = self._section("Reproducción")
         self._row(lay, "Ecualizador",
                   self._combo([(n, n) for n in (*eq.PRESETS, eq.CUSTOM)], self.cfg.eq_preset, pl.set_eq, 200),
-                  "También en el botón ≋ del reproductor.")
+                  "Para mover las bandas a mano, el botón del ecualizador en el reproductor.")
         self.dj_switch = self._switch(self.cfg.dj_mode, lambda _on: pl.toggle_dj())
         self._row(lay, "Modo DJ", self.dj_switch,
                   "Fundido entre canciones, volumen nivelado y radio infinita al acabar la cola.")
@@ -194,6 +219,7 @@ class SettingsPage(QScrollArea):
         fade.setRange(1, 20)
         fade.setSuffix(" s")
         fade.setFixedWidth(90)
+        fade.setAlignment(Qt.AlignmentFlag.AlignCenter)
         fade.setValue(int(round(self.cfg.dj_crossfade)))
         fade.valueChanged.connect(self._set_fade)
         self._row(lay, "Duración del fundido", fade, "Segundos que se solapan dos canciones en modo DJ.")
@@ -215,6 +241,7 @@ class SettingsPage(QScrollArea):
         conc = QSpinBox()
         conc.setRange(1, 6)
         conc.setFixedWidth(90)
+        conc.setAlignment(Qt.AlignmentFlag.AlignCenter)
         conc.setValue(int(self.cfg.concurrent_downloads))
         conc.valueChanged.connect(self._set_conc)
         self._row(lay, "Descargas a la vez", conc, "Se aplica la próxima vez que abras BeatShell.")

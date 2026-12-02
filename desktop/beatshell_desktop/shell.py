@@ -13,14 +13,15 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QEvent, QObject, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap, QPixmapCache
+from PySide6.QtCore import QByteArray, QEvent, QObject, Qt, QTimer
+from PySide6.QtGui import QFont, QIcon, QPixmapCache
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from BeatShell.config import DATA_DIR
 
-from . import __version__, icons, memory, style, workers
+from . import __version__, icons, logo, memory, style, system, workers
+from .glass import Effects
 from .player import Player
 from .settings import DesktopSettings
 
@@ -40,30 +41,11 @@ class App(QApplication):
         return super().event(e)
 
 
-def app_icon() -> QIcon:
-    here = Path(__file__).resolve().parent
-    base = Path(getattr(sys, "_MEIPASS", here.parent))
-    for cand in (base / "beatshell_desktop" / "assets" / "icon.png", here / "assets" / "icon.png"):
-        if cand.exists():
-            return QIcon(str(cand))
-    return QIcon()
-
-
-def tray_icon() -> QIcon:
-    """En macOS, plantilla monocroma (se adapta a la barra de menús); en el resto, el logo."""
-    if sys.platform != "darwin":
-        return app_icon()
-    px = QPixmap(44, 44)
-    px.fill(Qt.GlobalColor.transparent)
-    p = QPainter(px)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor("black"))
-    p.drawRoundedRect(QRectF(8, 8, 13, 13), 2.5, 2.5)
-    p.drawRoundedRect(QRectF(23, 23, 13, 13), 2.5, 2.5)
-    p.end()
-    px.setDevicePixelRatio(2.0)
-    ic = QIcon(px)
+def tray_icon(palette_key: str) -> QIcon:
+    """En macOS, plantilla monocroma (se adapta a la barra de menús); en el resto, el icono de la paleta."""
+    if not system.MAC:
+        return logo.app_icon(palette_key)
+    ic = QIcon(logo.glyph(20, "#000000"))
     ic.setIsMask(True)
     return ic
 
@@ -73,12 +55,21 @@ class Shell(QObject):
         super().__init__()
         self.app = app
         self.settings = DesktopSettings.load()
-        self.theme_key = os.environ.get("BEATSHELL_THEME") or self.settings.theme
-        self.theme = style.current(self.theme_key)
+        self.palette_key, self.mode = self.settings.palette, self.settings.mode
+        forced = os.environ.get("BEATSHELL_THEME", "")  # «ice», «dark»… o «ice:light»
+        if forced:
+            key, _, mode = forced.partition(":")
+            self.palette_key, self.mode = style.OLD_THEMES.get(key, (self.palette_key, self.mode))
+            self.mode = mode or self.mode
+        self.theme = self.base_theme()
+        self.fx = Effects()
+        self._apply_effects()
         self.player = Player()
+        self.player.low_window = self.settings.low_power
         self.win = None
         self.results = None           # últimos resultados de búsqueda (sobreviven a la ventana)
         self.background = False
+        self.gaming = False
         self._bg_since = 0.0
         self._initial = initial
         self.tray: QSystemTrayIcon | None = None
@@ -186,6 +177,7 @@ class Shell(QObject):
                 self.win.restoreGeometry(QByteArray.fromBase64(self.settings.geometry.encode()))
         if self.background:
             self.background = False
+            self._set_gaming(False)
             self.player.set_low_power(False)
             if self.tray is not None:
                 self.tray.hide()
@@ -200,7 +192,30 @@ class Shell(QObject):
             self.settings.geometry = bytes(self.win.saveGeometry().toBase64()).decode()
             self.settings.save()
 
-    def go_background(self) -> None:
+    def base_theme(self) -> style.Theme:
+        return style.current(self.palette_key, self.mode)
+
+    def icon(self) -> QIcon:
+        return logo.app_icon(self.palette_key)
+
+    def go_gaming(self) -> None:
+        """Como el segundo plano, pero cediéndoselo todo al juego: menos prioridad y descargas en pausa."""
+        self._set_gaming(True)
+        self.go_background(gaming=True)
+
+    def _set_gaming(self, on: bool) -> None:
+        if on == self.gaming:
+            return
+        self.gaming = on
+        system.yield_to_games(on)
+        self.player.set_gaming(on)
+
+    def window_hidden(self, hidden: bool) -> None:
+        """Minimizada: no hay a quién dibujarle nada."""
+        if not self.background:
+            self.player.set_window_hidden(hidden)
+
+    def go_background(self, _checked: bool = False, gaming: bool = False) -> None:
         """Cierra la ventana del todo; la música sigue con el mínimo de recursos."""
         if not QSystemTrayIcon.isSystemTrayAvailable():
             # Sin bandeja (algunos escritorios Linux) no habría forma de volver: minimizamos.
@@ -224,8 +239,8 @@ class Shell(QObject):
             self.settings.background_tip_shown = True
             self.settings.save()
             where = "la barra de menús" if sys.platform == "darwin" else "la bandeja del sistema"
-            self.tray.showMessage("BeatShell sigue sonando",
-                                  f"Vuelve desde su icono en {where}.", app_icon(), 4000)
+            self.tray.showMessage("Modo gaming activado" if gaming else "BeatShell sigue sonando",
+                                  f"Vuelve desde su icono en {where}.", self.icon(), 4000)
         # Cuando la ventana ya no existe, devolvemos al sistema la memoria que ocupaba.
         QTimer.singleShot(400, self._give_back_memory)
         QTimer.singleShot(3000, self._give_back_memory)
@@ -248,9 +263,9 @@ class Shell(QObject):
         if self.app.quitting:
             return True
         playing = self.player.playing
-        if (self.settings.close_action == "background" and playing
+        if (self.settings.close_action != "quit" and playing
                 and QSystemTrayIcon.isSystemTrayAvailable()):
-            QTimer.singleShot(0, self.go_background)
+            QTimer.singleShot(0, self.go_gaming if self.settings.close_action == "gaming" else self.go_background)
             return False
         QTimer.singleShot(0, self.quit)
         return False
@@ -279,8 +294,9 @@ class Shell(QObject):
     def _ensure_tray(self) -> None:
         if self.tray is not None:
             return
-        self.tray = QSystemTrayIcon(tray_icon(), self)
+        self.tray = QSystemTrayIcon(tray_icon(self.palette_key), self)
         menu = QMenu()
+        menu.setObjectName("tray")
         self._tray_now = menu.addAction("")
         self._tray_now.setEnabled(False)
         menu.addSeparator()
@@ -288,11 +304,17 @@ class Shell(QObject):
         menu.addAction("Siguiente", self.player.next)
         menu.addAction("Anterior", self.player.prev)
         menu.addSeparator()
+        self._tray_game = menu.addAction("Modo gaming", self._tray_gaming)
+        self._tray_game.setCheckable(True)
         menu.addAction("Abrir BeatShell", self.show_window)
         menu.addAction("Salir", self.quit)
         self._tray_menu = menu
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(self._tray_clicked)
+
+    def _tray_gaming(self) -> None:
+        self._set_gaming(not self.gaming)
+        self._update_tray()
 
     def _tray_clicked(self, reason) -> None:  # noqa: ANN001
         if sys.platform != "darwin" and reason in (QSystemTrayIcon.ActivationReason.Trigger,
@@ -306,32 +328,48 @@ class Shell(QObject):
         text = f"{cur.title} · {cur.display_artist}" if cur else "Nada sonando"
         self._tray_now.setText(text if len(text) < 60 else text[:57] + "…")
         self._tray_play.setText("Pausa" if self.player.playing else "Reproducir")
-        self.tray.setToolTip(f"BeatShell — {text}")
+        self._tray_game.setChecked(self.gaming)
+        self.tray.setToolTip(f"BeatShell{' · gaming' if self.gaming else ''} — {text}")
 
     # ------------------------------------------------------------ temas
-    def set_theme(self, key: str) -> None:
-        self.theme_key = key
-        self.settings.theme = key
+    def set_theme(self, palette: str | None = None, mode: str | None = None) -> None:
+        self.palette_key = palette or self.palette_key
+        self.mode = mode or self.mode
+        self.settings.palette, self.settings.mode = self.palette_key, self.mode
         self.settings.save()
-        style.assign(self.theme, style.current(key))
-        self.app.setPalette(style.palette(self.theme))
-        self.app.setStyleSheet(style.qss(self.theme))
+        self.tint(None)
+        self.app.setWindowIcon(self.icon())
         if self.win is not None:
-            self.win.retheme()
+            self.win.setWindowIcon(self.icon())
+        if self.tray is not None:
+            self.tray.setIcon(tray_icon(self.palette_key))
 
     def tint(self, theme: "style.Theme | None") -> None:
         """Tiñe toda la interfaz con otro tema sin guardarlo (None: vuelve al tema elegido).
 
-        Lo usa la pantalla de inicio para ponerse de los colores de la portada."""
-        style.assign(self.theme, theme if theme is not None else style.current(self.theme_key))
+        Lo usa la pantalla «Sonando» para ponerse de los colores de la portada."""
+        style.assign(self.theme, theme if theme is not None else self.base_theme())
         self.app.setPalette(style.palette(self.theme))
         self.app.setStyleSheet(style.qss(self.theme))
         if self.win is not None:
             self.win.retheme()
 
+    def set_effects(self, **changes: bool) -> None:
+        """Cristal, animaciones y bajo consumo: `set_effects(low_power=True)`."""
+        for k, v in changes.items():
+            setattr(self.settings, k, v)
+        self.settings.save()
+        self._apply_effects()
+        if "low_power" in changes:
+            self.player.set_low_window(self.settings.low_power)
+
+    def _apply_effects(self) -> None:
+        s = self.settings
+        self.fx.set(glass=not (s.reduce_glass or s.low_power), animations=s.animations and not s.low_power)
+
     def _system_scheme_changed(self, *_a) -> None:  # noqa: ANN002
-        if self.theme_key == "auto":
-            self.set_theme("auto")
+        if self.mode == "auto":
+            self.tint(None)
 
     # ------------------------------------------------------------ utilidades
     def toast(self, text: str, error: bool = False) -> None:
@@ -360,13 +398,13 @@ def run(argv: list[str]) -> int:
     if not os.environ.get("BEATSHELL_SELFTEST") and Shell.forward_to_running(initial, background):
         return 0  # ya había uno abierto: se lo hemos pasado
     app.setStyle("Fusion")
-    app.setWindowIcon(app_icon())
     if sys.platform == "win32":
         f = QFont("Segoe UI")
         f.setPointSizeF(9.5)
         app.setFont(f)
     workers.init()
     shell = Shell(app, initial)
+    app.setWindowIcon(shell.icon())
     shell.start(background=background)
     if os.environ.get("BEATSHELL_SELFTEST"):
         _selftest(shell, os.environ["BEATSHELL_SELFTEST"])

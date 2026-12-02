@@ -40,6 +40,13 @@ PREBUFFER_SECONDS = 0.2
 VIZ_SIZE = 2048
 CLICK_FADE = 0.04  # fundido mínimo al empezar o saltar, evita clics
 
+# Modo económico (segundo plano y gaming): el procesador se despierta unas 10 veces por segundo
+# en vez de 94. A cambio, pausar o tocar el ecualizador tarda unas décimas en oírse.
+ECO_BLOCK = 4096
+ECO_LATENCY = 0.25
+ECO_HIGH, ECO_LOW = 30.0, 10.0  # segundos de búfer: ffmpeg lo llena de golpe y descansa 20 s
+IDLE_CLOSE = 4.0  # en pausa o sin nada sonando, la tarjeta de sonido se cierra a los 4 s
+
 
 @dataclass
 class Source:
@@ -176,6 +183,9 @@ class AudioEngine:
         self._tmp = np.zeros((4096, CHANNELS), dtype=np.float32)
         self.eq = LiveEQ(self.samplerate, CHANNELS)  # ecualizador en directo (sin retardo)
         self._stream = None
+        self._eco = False
+        self._idle_since: float | None = None
+        self._stream_lock = threading.RLock()
         self.underruns = 0  # veces que la tarjeta se quedó sin datos (cortes audibles)
         self._open_stream()
 
@@ -193,14 +203,64 @@ class AudioEngine:
             # Bloques de 512 y latencia baja: ~65 ms hasta el altavoz (antes ~120 ms), para que
             # el ecualizador en directo responda al momento. El callback solo mezcla y filtra
             # (~0,05 ms por bloque): el resto del trabajo va en otros hilos.
-            blocksize=512,
-            latency="low",
+            blocksize=ECO_BLOCK if self._eco else 512,
+            latency=ECO_LATENCY if self._eco else "low",
             callback=self._callback,
         )
         self._stream.start()
 
+    def set_economy(self, on: bool) -> None:
+        """Gasta lo mínimo (segundo plano, gaming). El cambio se hace en marcha, sin perder el punto."""
+        if on == self._eco:
+            return
+        with self._stream_lock:
+            self._eco = on
+            self._viz = np.zeros(VIZ_SIZE, dtype=np.float32)
+            if self._stream is None:
+                return
+            try:
+                self._stream.stop()  # deja sonar lo que ya tenía la tarjeta: lo demás sigue en el búfer
+            except Exception:
+                pass
+            self._gain = 0.0  # y la salida nueva entra subiendo, sin chasquido
+            self._open_stream()
+        with self._cond:
+            self._cond.notify_all()
+
+    @property
+    def economy(self) -> bool:
+        return self._eco
+
+    def rest(self) -> None:
+        """Llamar de vez en cuando: si no suena nada desde hace unos segundos, suelta la tarjeta de
+        sonido (0 % de CPU y el equipo puede dormir). Al volver a sonar se abre sola."""
+        if self._main is not None and not self._paused or self._out is not None:
+            self._idle_since = None
+            return
+        now = time.monotonic()
+        if self._idle_since is None:
+            self._idle_since = now
+        elif self._stream is not None and now - self._idle_since > IDLE_CLOSE:
+            with self._stream_lock:
+                if self._stream is not None and (self._paused or self._main is None):
+                    try:
+                        self._stream.close(ignore_errors=True)
+                    except Exception:
+                        pass
+                    self._stream = None
+
+    def _wake(self) -> None:
+        self._idle_since = None
+        if self._stream is None:
+            self._gain = 0.0
+            self._ensure_stream()
+
     def _ensure_stream(self) -> None:
         """Reabre la salida si el dispositivo cambió o el stream murió."""
+        with self._stream_lock:
+            self._ensure_stream_locked()
+
+    def _ensure_stream_locked(self) -> None:
         try:
             alive = self._stream is not None and self._stream.active
         except Exception:
@@ -211,7 +271,14 @@ class AudioEngine:
                 sd._initialize()
             except Exception:
                 pass
-            self.samplerate = _output_samplerate()
+            rate, old, pos = _output_samplerate(), self.samplerate, self.position
+            if rate != old:  # otros altavoces o auriculares: lo ya decodificado no vale para ellos
+                self.samplerate = rate
+                gains = self.eq.gains
+                self.eq = LiveEQ(rate, CHANNELS)
+                self.eq.set(gains)
+                if self._main is not None:
+                    self._restart(self._main, pos, fade=CLICK_FADE)
             self._open_stream()
 
     def close(self) -> None:
@@ -356,12 +423,13 @@ class AudioEngine:
         self.seek(self.position + delta)
 
     def toggle_pause(self) -> bool:
-        if self._main is not None:
-            self._paused = not self._paused
+        self.set_paused(not self._paused)
         return self._paused
 
     def set_paused(self, paused: bool) -> None:
         if self._main is not None:
+            if not paused:
+                self._wake()
             self._paused = paused
 
     def stop(self) -> None:
@@ -504,7 +572,6 @@ class AudioEngine:
 
         threading.Thread(target=drain_stderr, daemon=True).start()
 
-        max_frames = int(MAX_BUFFER_SECONDS * self.samplerate)
         prebuffer = int(PREBUFFER_SECONDS * self.samplerate)
         total = 0
         leftover = b""
@@ -522,8 +589,10 @@ class AudioEngine:
                 arr = np.frombuffer(data, dtype=np.float32).reshape(-1, CHANNELS)
                 total += len(arr)
                 with self._cond:
-                    while v.buffered >= max_frames and current():
-                        self._cond.wait(0.25)
+                    if v.buffered >= self._buffer_limit(high=True) * self.samplerate:
+                        # En modo económico no se rellena gota a gota: se espera a que baje bastante.
+                        while current() and v.buffered >= self._buffer_limit(high=False) * self.samplerate:
+                            self._cond.wait(2.0 if self._eco else 0.25)
                     if not current():
                         break
                     v.chunks.append(arr)
@@ -547,6 +616,11 @@ class AudioEngine:
                         msg = re.sub(r"https?://\S+|\S*&\S+=\S+", "", msg)
                         msg = re.sub(r"Error opening input files?:?\s*", "", msg).strip(" .:")
                         v.error = msg[-300:]
+
+    def _buffer_limit(self, high: bool) -> float:
+        if not self._eco:
+            return MAX_BUFFER_SECONDS
+        return ECO_HIGH if high else ECO_LOW
 
     # ------------------------------------------------- callback de PortAudio
     def _render(self, mix: np.ndarray, tmp: np.ndarray) -> int:
@@ -624,11 +698,13 @@ class AudioEngine:
                         self.upgrade_state = "done"
                     done = gap
             produced = done + self._render(mix[done:], tmp[done:])
-            self._cond.notify_all()
+            main = self._main
+            if not self._eco or main is None or main.buffered < ECO_LOW * self.samplerate:
+                self._cond.notify_all()
 
         self.eq.process(mix)  # plano: no calcula nada
         outdata[:] = mix
-        if produced:
+        if produced and not self._eco:
             mono = mix[:produced].mean(axis=1)
             if produced >= VIZ_SIZE:
                 self._viz = mono[-VIZ_SIZE:].copy()

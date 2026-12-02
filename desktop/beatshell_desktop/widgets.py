@@ -9,7 +9,6 @@ from PySide6.QtCore import (
     QObject,
     QPoint,
     QPointF,
-    QPropertyAnimation,
     QRect,
     QRectF,
     QSize,
@@ -32,7 +31,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
-    QGraphicsOpacityEffect,
+    QHBoxLayout,
     QLabel,
     QListView,
     QSizePolicy,
@@ -48,7 +47,7 @@ from BeatShell.models import Track, fmt_time
 from . import icons, workers
 from .style import Theme
 
-ROW_H = 56
+ROW_H = 62
 
 
 def scaled(font: QFont, factor: float) -> QFont:
@@ -63,20 +62,38 @@ def scaled(font: QFont, factor: float) -> QFont:
 
 # ====================================================================== modelo
 class TrackModel(QAbstractListModel):
+    """Las canciones, con filas vacías antes (`top`: donde va la cabecera de la página) y después
+    (`bottom`: para que la última se pueda subir por encima del reproductor flotante).
+
+    Fuera de aquí y de `TrackList`, una «fila» es siempre el número de canción.
+    """
+
     def __init__(self, numbered: bool = True) -> None:
         super().__init__()
+        self.top, self.bottom = 0, 2
         self.tracks: list[Track] = []
         self.numbered = numbered
         self.playing_key: str | None = None
         self.playing_uid: str | None = None  # en la cola se marca la entrada exacta
 
     def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:  # noqa: B008, N802
-        return 0 if parent.isValid() else len(self.tracks)
+        return 0 if parent.isValid() else self.top + len(self.tracks) + self.bottom
+
+    def number(self, index: QModelIndex) -> int:
+        """Número de canción de una fila de la lista, o -1 si es un hueco."""
+        n = index.row() - self.top
+        return n if index.isValid() and 0 <= n < len(self.tracks) else -1
+
+    def flags(self, index: QModelIndex):  # noqa: ANN201
+        if self.number(index) < 0:
+            return Qt.ItemFlag.NoItemFlags
+        return super().flags(index)
 
     def data(self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole):  # noqa: ANN201
-        if not index.isValid() or index.row() >= len(self.tracks):
+        n = self.number(index)
+        if n < 0:
             return None
-        t = self.tracks[index.row()]
+        t = self.tracks[n]
         if role == Qt.ItemDataRole.DisplayRole:
             return t.title
         if role == Qt.ItemDataRole.UserRole:
@@ -84,6 +101,12 @@ class TrackModel(QAbstractListModel):
         if role == Qt.ItemDataRole.ToolTipRole:
             return f"{t.title}\n{t.display_artist}" + (f"\n{t.album}" if t.album else "")
         return None
+
+    def set_top(self, rows: int) -> None:
+        if rows != self.top:
+            self.beginResetModel()
+            self.top = rows
+            self.endResetModel()
 
     def set_tracks(self, tracks: list[Track]) -> None:
         self.beginResetModel()
@@ -95,7 +118,7 @@ class TrackModel(QAbstractListModel):
             return
         self.playing_key, self.playing_uid = key, uid
         if self.tracks:
-            self.dataChanged.emit(self.index(0), self.index(len(self.tracks) - 1))
+            self.dataChanged.emit(self.index(self.top), self.index(self.top + len(self.tracks) - 1))
 
     def is_playing(self, row: int) -> bool:
         t = self.tracks[row]
@@ -220,16 +243,12 @@ def paint_tile(p: QPainter, rect: QRectF, th: Theme, icon_name: str, radius: flo
     """Cuadro con icono para lo que no tiene portada («Todas las canciones», carpetas)."""
     p.save()
     p.setPen(Qt.PenStyle.NoPen)
-    if gradient:
-        g = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        g.setColorAt(0, QColor(th.accent))
-        g.setColorAt(1, QColor(th.accent2))
-        p.setBrush(g)
-    else:
-        p.setBrush(QColor(th.selected))
+    fill = QColor(th.accent)
+    fill.setAlphaF(0.22 if gradient else 0.13)
+    p.setBrush(fill)
     p.drawRoundedRect(rect, radius, radius)
     isz = int(rect.width() * 0.42)
-    px = icons.pixmap(icon_name, "#ffffff" if gradient else th.muted, isz)
+    px = icons.pixmap(icon_name, th.accent, isz)
     p.drawPixmap(QRectF(rect.center().x() - isz / 2, rect.center().y() - isz / 2, isz, isz),
                  px, QRectF(px.rect()))
     p.restore()
@@ -243,7 +262,7 @@ class CollectionDelegate(QStyledItemDelegate):
         self.t = theme
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:  # noqa: N802
-        return QSize(180, 58)
+        return QSize(180, 62)
 
     def paint(self, p: QPainter, opt: QStyleOptionViewItem, index: QModelIndex) -> None:
         th = self.t
@@ -252,21 +271,21 @@ class CollectionDelegate(QStyledItemDelegate):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         selected = bool(opt.state & QStyle.StateFlag.State_Selected)
         if selected or opt.state & QStyle.StateFlag.State_MouseOver:
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(th.selected if selected else th.hover))
-            p.drawRoundedRect(r, 7, 7)
+            p.setPen(QPen(th.hairline(), 1) if selected else Qt.PenStyle.NoPen)
+            p.setBrush(th.frost(1.5 if selected else 0.9))
+            p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 16, 16)
         sources, seed, tile, round_ = index.data(ROLE_ART) or ([], "", "list", False)
-        cs = 44.0
-        cover = QRectF(r.left() + 6, r.top() + (r.height() - cs) / 2, cs, cs)
+        cs = 46.0
+        cover = QRectF(r.left() + 7, r.top() + (r.height() - cs) / 2, cs, cs)
         if tile:
-            paint_tile(p, cover, th, tile, 5, gradient=tile == "note")
+            paint_tile(p, cover, th, tile, 12, gradient=tile == "note")
         else:
-            paint_cover(p, cover, sources, 5, seed, round_=round_)
+            paint_cover(p, cover, sources, 12, seed, round_=round_)
         x = int(cover.right()) + 11
         w = int(r.right()) - x - 6
         base = QFont(opt.font)
         name = QFont(base)
-        name.setWeight(QFont.Weight.Medium)
+        name.setWeight(QFont.Weight.DemiBold)
         small = scaled(base, 0.88)
         fm_n, fm_s = QFontMetrics(name), QFontMetrics(small)
         mid = int(r.top() + r.height() / 2)
@@ -330,13 +349,13 @@ class HeroCover(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = QRectF(self.rect()).adjusted(2, 2, -2, -2)
         if self._tile:
-            paint_tile(p, rect, self.t, self._tile, 8, gradient=self._tile == "note")
+            paint_tile(p, rect, self.t, self._tile, 28, gradient=self._tile == "note")
         else:
-            paint_cover(p, rect, self._sources, 8, self._seed, big=True, round_=self._round)
+            paint_cover(p, rect, self._sources, 28, self._seed, big=True, round_=self._round)
         if self.editable and self._hover:
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(0, 0, 0, 120))
-            p.drawRoundedRect(rect, 8, 8)
+            p.drawRoundedRect(rect, 28, 28)
             px = icons.pixmap("edit", "#ffffff", 36)
             p.drawPixmap(QRectF(rect.center().x() - 18, rect.center().y() - 26, 36, 36), px, QRectF(px.rect()))
             p.setPen(QColor("#ffffff"))
@@ -360,42 +379,46 @@ class TrackDelegate(QStyledItemDelegate):
         if t is None:
             return
         th = self.t
-        r = opt.rect.adjusted(4, 1, -8, -1)
+        r = opt.rect.adjusted(0, 1, -10, -1)
+        n = model.number(index)
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         selected = bool(opt.state & QStyle.StateFlag.State_Selected)
         hover = bool(opt.state & QStyle.StateFlag.State_MouseOver)
-        if selected or hover:
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(th.selected if selected else th.hover))
-            p.drawRoundedRect(QRectF(r), 8, 8)
+        playing = model.is_playing(n)
+        if selected or hover or playing:
+            p.setPen(QPen(th.hairline(), 1) if selected or playing else Qt.PenStyle.NoPen)
+            p.setBrush(th.frost(1.7 if selected else 1.0))
+            p.drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), 19, 19)
 
-        playing = model.is_playing(index.row())
         base = QFont(opt.font)
         small = scaled(base, 0.92)
-
-        # columna izquierda: número o indicador de "sonando"
-        lead = QRect(r.left(), r.top(), 40, r.height())
-        if playing:
-            self._draw_bars(p, lead, QColor(th.accent))
-        elif model.numbered:
+        lead = r.left() + 10
+        if model.numbered:
             p.setFont(small)
             p.setPen(QColor(th.faint))
-            p.drawText(lead, Qt.AlignmentFlag.AlignCenter, str(index.row() + 1))
+            p.drawText(QRect(r.left() + 6, r.top(), 34, r.height()), Qt.AlignmentFlag.AlignCenter, str(n + 1))
+            lead = r.left() + 44
 
-        right = r.right() - 12
+        right = r.right() - 16
         dur_w = 52
         p.setFont(small)
         p.setPen(QColor(th.faint))
-        p.drawText(QRect(right - dur_w, r.top(), dur_w, r.height()),
-                   Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, fmt_time(t.duration))
+        if t.duration:
+            p.drawText(QRect(right - dur_w, r.top(), dur_w, r.height()),
+                       Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, fmt_time(t.duration))
         right -= dur_w + 16
 
-        # portada de la canción, como en Spotify
-        cs = 40
-        cover = QRectF(lead.right() + 6, r.top() + (r.height() - cs) / 2, cs, cs)
-        paint_cover(p, cover, [t], 4, f"{t.artist}|{t.album or t.title}")
-        x = int(cover.right()) + 12
+        # la portada; la que suena lleva encima las barritas, como en el móvil
+        cs = 46
+        cover = QRectF(lead, r.top() + (r.height() - cs) / 2, cs, cs)
+        paint_cover(p, cover, [t], 12, f"{t.artist}|{t.album or t.title}")
+        if playing:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(0, 0, 0, 150))
+            p.drawRoundedRect(cover, 12, 12)
+            self._draw_bars(p, cover.toRect(), QColor(th.on_cover))
+        x = int(cover.right()) + 14
         avail = right - x
         album_w = int(avail * 0.34) if avail > 520 and t.album else 0
         text_w = avail - album_w - (16 if album_w else 0)
@@ -454,12 +477,49 @@ class TrackList(QListView):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._context)
-        self.doubleClicked.connect(lambda idx: self.play_row.emit(idx.row()))
+        self.doubleClicked.connect(lambda idx: self.model_.number(idx) >= 0 and self.play_row.emit(self.model_.number(idx)))
         self._anim = QTimer(self)
         self._anim.setInterval(260)
         self._anim.timeout.connect(self._animate)
         self.animate_playing = False
+        self.header: QWidget | None = None  # cabecera de la página: se desplaza con las canciones
+        self.verticalScrollBar().valueChanged.connect(self._place_header)
+        self.setFrameShape(QListView.Shape.NoFrame)
         covers().ready.connect(self.viewport().update)
+
+    # ---------------------------------------------------------------- cabecera
+    def set_header(self, w: QWidget) -> None:
+        self.header = w
+        w.setParent(self.viewport())
+        w.show()
+        self.fit_header()
+
+    def fit_header(self) -> None:
+        """Reserva filas vacías para la cabecera (cada vez que cambia de alto)."""
+        w = self.header
+        if w is None:
+            return
+        width = self.viewport().width()
+        h = w.heightForWidth(width) if w.hasHeightForWidth() else w.sizeHint().height()
+        rows = max(1, -(-max(h, w.minimumSizeHint().height()) // ROW_H))
+        if rows != self.model_.top:
+            at = self.verticalScrollBar().value()
+            self.model_.set_top(rows)
+            self.verticalScrollBar().setValue(at)
+        w.resize(width, rows * ROW_H)
+        self._place_header()
+
+    def _place_header(self, *_a) -> None:  # noqa: ANN002
+        if self.header is not None:
+            self.header.move(0, -self.verticalScrollBar().value())
+
+    def resizeEvent(self, e) -> None:  # noqa: ANN001, N802
+        super().resizeEvent(e)
+        self.fit_header()
+
+    def select_first(self) -> None:
+        if self.tracks:
+            self.setCurrentIndex(self.model_.index(self.model_.top, 0))
 
     # ---------------------------------------------------------------- datos
     @property
@@ -473,6 +533,7 @@ class TrackList(QListView):
             self.verticalScrollBar().setValue(bar)
         else:
             self.scrollToTop()
+        self._place_header()
 
     def set_playing(self, key: str | None, uid: str | None = None, animate: bool = False) -> None:
         self.model_.set_playing(key, uid)
@@ -485,10 +546,16 @@ class TrackList(QListView):
 
     def _animate(self) -> None:
         self.delegate.anim_phase += 1
-        self.viewport().update()
+        # Solo la fila que suena, y solo si se ve.
+        m = self.model_
+        for n in range(len(m.tracks)):
+            if m.is_playing(n):
+                rect = self.visualRect(m.index(m.top + n, 0))
+                if rect.intersects(self.viewport().rect()):
+                    self.viewport().update(rect)
 
     def selected_rows(self) -> list[int]:
-        return sorted(i.row() for i in self.selectionModel().selectedRows())
+        return sorted(n for i in self.selectionModel().selectedRows() if (n := self.model_.number(i)) >= 0)
 
     def selected_tracks(self) -> list[Track]:
         return [self.tracks[r] for r in self.selected_rows() if r < len(self.tracks)]
@@ -496,15 +563,15 @@ class TrackList(QListView):
     # ---------------------------------------------------------------- eventos
     def _context(self, pos: QPoint) -> None:
         idx = self.indexAt(pos)
-        if not idx.isValid():
+        if self.model_.number(idx) < 0:
             return
         if not self.selectionModel().isSelected(idx):
             self.setCurrentIndex(idx)
         self.menu.emit(self.selected_rows(), self.viewport().mapToGlobal(pos))
 
     def keyPressEvent(self, e) -> None:  # noqa: ANN001, N802
-        if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.currentIndex().isValid():
-            self.play_row.emit(self.currentIndex().row())
+        if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.model_.number(self.currentIndex()) >= 0:
+            self.play_row.emit(self.model_.number(self.currentIndex()))
             return
         if e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self.selected_rows():
             self.delete_rows.emit(self.selected_rows())
@@ -515,9 +582,10 @@ class TrackList(QListView):
         super().paintEvent(e)
         if not self.tracks and self.empty_text:
             p = QPainter(self.viewport())
-            p.setPen(QColor(self.t.faint))
-            p.setFont(scaled(p.font(), 1.05))
-            p.drawText(self.viewport().rect().adjusted(40, 0, -40, -60),
+            p.setPen(QColor(self.t.muted))
+            p.setFont(scaled(p.font(), 1.15))
+            top = (self.header.height() if self.header else 0) - self.verticalScrollBar().value()
+            p.drawText(self.viewport().rect().adjusted(40, top, -40, -110),
                        Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, self.empty_text)
 
 
@@ -632,7 +700,12 @@ class Bar(QWidget):
 
     def set_fraction(self, frac: float) -> None:
         frac = max(0.0, min(1.0, frac))
-        if not self._drag and abs(frac - self._frac) > 1e-4:
+        if self._drag:
+            return
+        # Llega veinte veces por segundo: solo se repinta cuando avanza medio píxel.
+        half = 2 * max(1, self.width())
+        moved = round(frac * half) != round(self._frac * half)
+        if moved or frac in (0.0, 1.0) and frac != self._frac:
             self._frac = frac
             self.update()
 
@@ -665,7 +738,7 @@ class Bar(QWidget):
     # ------------------------------------------------------------ geometría
     def _track(self) -> QRectF:
         pad = 7.0
-        h = 4.0 + 2.0 * self._grow
+        h = 5.0 + 3.0 * self._grow
         return QRectF(pad, (self.height() - h) / 2, max(1.0, self.width() - 2 * pad), h)
 
     def _frac_at(self, x: float) -> float:
@@ -730,7 +803,9 @@ class Bar(QWidget):
         tr = self._track()
         r = tr.height() / 2
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(t.selected))
+        rail = QColor(t.text)
+        rail.setAlphaF(0.17)
+        p.setBrush(rail)
         p.drawRoundedRect(tr, r, r)
 
         if self._loading:
@@ -756,18 +831,11 @@ class Bar(QWidget):
         fill_w = tr.width() * self._frac
         if fill_w > 0.5:
             fill = QRectF(tr.left(), tr.top(), max(fill_w, tr.height()), tr.height())
-            if self.gradient:
-                g = QLinearGradient(tr.left(), 0, tr.right(), 0)
-                g.setColorAt(0.0, QColor(t.accent))
-                g.setColorAt(1.0, QColor(t.accent2))
-                brush = g
-            else:
-                c = QColor(t.text)
-                a = QColor(t.accent)
-                k = self._grow
-                brush = QColor(int(c.red() + (a.red() - c.red()) * k),
-                               int(c.green() + (a.green() - c.green()) * k),
-                               int(c.blue() + (a.blue() - c.blue()) * k))
+            # del color del texto en reposo y del acento al tocarla, como en el móvil
+            c, a, k = QColor(t.text), QColor(t.accent), 1.0 if self._drag else self._grow
+            brush = QColor(int(c.red() + (a.red() - c.red()) * k),
+                           int(c.green() + (a.green() - c.green()) * k),
+                           int(c.blue() + (a.blue() - c.blue()) * k))
             p.setBrush(brush)
             p.drawRoundedRect(fill, r, r)
 
@@ -807,6 +875,7 @@ class PlayButton(QAbstractButton):
         self._scale = 1.0
         self._loading = False
         self._angle = 0
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # solo con el teclado: al pulsar no roba el foco
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._anim = QVariantAnimation(self, duration=120, easingCurve=QEasingCurve.Type.OutCubic)
         self._anim.valueChanged.connect(self._set_scale)
@@ -859,77 +928,177 @@ class PlayButton(QAbstractButton):
         c = QPointF(self.width() / 2, self.height() / 2)
         rad = self._d / 2 * self._scale
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(t.text))
+        p.setBrush(QColor(t.accent))
         p.drawEllipse(c, rad, rad)
+        # brillo del canto
+        g = QLinearGradient(c.x() - rad, c.y() - rad, c.x() + rad, c.y() + rad)
+        g.setColorAt(0.0, QColor(255, 255, 255, 120))
+        g.setColorAt(0.5, QColor(255, 255, 255, 10))
+        g.setColorAt(1.0, QColor(255, 255, 255, 70))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(g, 1))
+        p.drawEllipse(c, rad - 0.5, rad - 0.5)
         isz = int(self._d * 0.5)
-        px = icons.pixmap(self._icon, t.bg, isz)
+        px = icons.pixmap(self._icon, t.accent_text, isz)
         p.drawPixmap(QPointF(c.x() - isz / 2, c.y() - isz / 2), px)
         if self._loading:
-            pen = QPen(QColor(t.accent), 2.2)
+            pen = QPen(QColor(t.accent_text), 2.2)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             p.setPen(pen)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            ring = rad + 3.5
-            p.drawArc(QRectF(c.x() - ring, c.y() - ring, 2 * ring, 2 * ring),
-                      -self._angle * 16, 100 * 16)
+            ring = rad - 5
+            p.drawArc(QRectF(c.x() - ring, c.y() - ring, 2 * ring, 2 * ring), -self._angle * 16, 100 * 16)
+
+
+class NavButton(QAbstractButton):
+    """Entrada del menú lateral. La elegida va sobre una gota de cristal, en el color de la paleta."""
+
+    def __init__(self, theme: Theme, icon_name: str, text: str) -> None:
+        super().__init__()
+        self.t, self._icon = theme, icon_name
+        self.setText(text)
+        self.setCheckable(True)
+        self.setFixedHeight(42)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # solo con el teclado: al pulsar no roba el foco
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(160, 42)
+
+    def paintEvent(self, _e) -> None:  # noqa: ANN001, N802
+        t, on = self.t, self.isChecked()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        if on or self.underMouse() or self.hasFocus():
+            p.setPen(QPen(t.hairline(), 1) if on else Qt.PenStyle.NoPen)
+            p.setBrush(t.frost(1.8 if on else 0.9))
+            p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        color = t.accent if on else t.text
+        p.drawPixmap(QPointF(15, (self.height() - 20) / 2), icons.pixmap(self._icon, color, 20))
+        f = scaled(self.font(), 1.06)
+        f.setWeight(QFont.Weight.DemiBold)
+        p.setFont(f)
+        p.setPen(QColor(color))
+        p.drawText(r.adjusted(46, 0, -12, 0), Qt.AlignmentFlag.AlignVCenter, self.text())
+
+
+class Chip(QAbstractButton):
+    """Píldora que se enciende (modos del buscador, filtros)."""
+
+    def __init__(self, theme: Theme, icon_name: str, text: str) -> None:
+        super().__init__()
+        self.t, self._icon = theme, icon_name
+        self.setText(text)
+        self.setCheckable(True)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # solo con el teclado: al pulsar no roba el foco
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+
+    def _font(self) -> QFont:
+        f = QFont(self.font())
+        f.setWeight(QFont.Weight.DemiBold)
+        return f
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(QFontMetrics(self._font()).horizontalAdvance(self.text()) + (58 if self._icon else 32), 34)
+
+    def paintEvent(self, _e) -> None:  # noqa: ANN001, N802
+        t, on = self.t, self.isChecked()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setPen(QPen(QColor(t.accent) if on or self.hasFocus() else t.hairline(), 1))
+        p.setBrush(QColor(t.accent) if on else t.frost(1.8 if self.underMouse() else 1.0))
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        color = t.accent_text if on else t.text
+        x = 15.0
+        if self._icon:
+            p.drawPixmap(QPointF(x, (self.height() - 16) / 2), icons.pixmap(self._icon, color, 16))
+            x += 24
+        p.setFont(self._font())
+        p.setPen(QColor(color))
+        p.drawText(r.adjusted(x, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter, self.text())
 
 
 # ====================================================================== aviso
 class Toast(QLabel):
-    def __init__(self, parent: QWidget) -> None:
+    """Aviso en una píldora de cristal, encima del reproductor."""
+
+    def __init__(self, parent: QWidget, theme: Theme, fx) -> None:  # noqa: ANN001
         super().__init__(parent)
-        self.setObjectName("toast")
+        self.t, self.fx = theme, fx
         self.setWordWrap(True)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setMaximumWidth(520)
+        self.setContentsMargins(22, 13, 22, 13)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self._fx = QGraphicsOpacityEffect(self)
-        self.setGraphicsEffect(self._fx)
-        self._anim = QPropertyAnimation(self._fx, b"opacity", self)
-        self._anim.setDuration(180)
-        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._anim.finished.connect(self._faded)
-        self._fading_out = False
-        self._hide = QTimer(self)
-        self._hide.setSingleShot(True)
-        self._hide.timeout.connect(self._fade_out)
-        self.bottom_margin = 110
+        self._k, self._error, self._behind = 0.0, False, None
+        self._anim = QVariantAnimation(self, duration=180, easingCurve=QEasingCurve.Type.OutCubic)
+        self._anim.valueChanged.connect(self._step)
+        self._hide = QTimer(self, singleShot=True)
+        self._hide.timeout.connect(lambda: self._to(0.0))
+        self.bottom_margin = 122
+        self.center_x: int | None = None
         self.hide()
 
     def show_message(self, text: str, error: bool = False) -> None:
+        from .glass import snapshot
+
         self.setText(text)
-        self.setProperty("error", "true" if error else "false")
-        self.style().unpolish(self)
-        self.style().polish(self)
-        self.adjustSize()
+        self._error = error
+        fm = QFontMetrics(self._font())
+        w = min(520, fm.horizontalAdvance(text) + 52)
+        self.setFixedWidth(max(160, w))
+        self.setFixedHeight(fm.boundingRect(QRect(0, 0, w - 44, 400), int(Qt.TextFlag.TextWordWrap), text).height() + 26)
+        self.hide()
         self._place()
-        self._anim.stop()
-        self._fading_out = False
-        self._fx.setOpacity(0.0)
+        self._behind = snapshot(self.parentWidget(), self.geometry()) if self.fx.glass else None
         self.show()
         self.raise_()
-        self._anim.setStartValue(0.0)
-        self._anim.setEndValue(1.0)
-        self._anim.start()
-        self._hide.start(4500 if error else 2600)
+        self._to(1.0)
+        self._hide.start(5200 if error or len(text) > 70 else 2800)
+
+    def _font(self) -> QFont:
+        f = QFont(self.font())
+        f.setWeight(QFont.Weight.DemiBold)
+        return f
 
     def _place(self) -> None:
         par = self.parentWidget()
         if par is None:
             return
-        self.move((par.width() - self.width()) // 2, par.height() - self.height() - self.bottom_margin)
+        cx = par.width() // 2 if self.center_x is None else self.center_x
+        self.move(cx - self.width() // 2, par.height() - self.height() - self.bottom_margin + int((1 - self._k) * 12))
 
-    def _fade_out(self) -> None:
+    def _to(self, k: float) -> None:
         self._anim.stop()
-        self._anim.setStartValue(self._fx.opacity())
-        self._anim.setEndValue(0.0)
-        self._fading_out = True
+        if not self.fx.animations:
+            self._step(k)
+            return
+        self._anim.setStartValue(self._k)
+        self._anim.setEndValue(k)
         self._anim.start()
 
-    def _faded(self) -> None:
-        if self._fading_out:
-            self._fading_out = False
+    def _step(self, v) -> None:  # noqa: ANN001
+        self._k = float(v)
+        self._place()
+        self.update()
+        if self._k <= 0.0:
             self.hide()
+
+    def paintEvent(self, _e) -> None:  # noqa: ANN001, N802
+        from .glass import paint_surface
+
+        p = QPainter(self)
+        p.setOpacity(self._k)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        paint_surface(p, r, min(24, r.height() / 2), self.t, self.fx, self._behind, strong=True,
+                      tint=QColor(self.t.error) if self._error else None, shadow=False)
+        p.setFont(self._font())
+        p.setPen(QColor(self.t.text if not self._error else ("#2a0610" if self.t.dark else "#ffffff")))
+        p.drawText(self.rect().adjusted(22, 0, -22, 0),
+                   int(Qt.AlignmentFlag.AlignCenter) | int(Qt.TextFlag.TextWordWrap), self.text())
 
 
 # ====================================================================== descargas
@@ -974,52 +1143,54 @@ class DownloadDelegate(QStyledItemDelegate):
         self.t = theme
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:  # noqa: N802
-        return QSize(200, 58)
+        return QSize(200, 80)
 
     def paint(self, p: QPainter, opt: QStyleOptionViewItem, index: QModelIndex) -> None:
         job = index.data(Qt.ItemDataRole.UserRole)
         if job is None:
             return
         th = self.t
-        r = opt.rect.adjusted(4, 2, -8, -2)
+        r = opt.rect.adjusted(0, 3, -10, -3)
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if opt.state & QStyle.StateFlag.State_MouseOver:
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(th.hover))
-            p.drawRoundedRect(QRectF(r), 8, 8)
+        p.setPen(QPen(th.hairline(), 1))
+        p.setBrush(th.frost(1.5 if opt.state & QStyle.StateFlag.State_MouseOver else 1.0))
+        p.drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), 20, 20)
         t = job.track
+        paint_cover(p, QRectF(r.left() + 10, r.top() + (r.height() - 48) / 2, 48, 48), [t], 12, f"{t.artist}|{t.title}")
         failed = job.status == "error"
         done = job.finished and not failed
         base = QFont(opt.font)
         bold = QFont(base)
         bold.setWeight(QFont.Weight.DemiBold)
         small = scaled(base, 0.92)
-        x, w = r.left() + 14, r.width() - 28
-        state_w = 220
+        x, w = r.left() + 72, r.width() - 92
+        state_w = min(220, w // 3)
         name = f"{t.artist} - {t.title}" if t.artist else t.title
         fm = QFontMetrics(bold)
         p.setFont(bold)
         p.setPen(QColor(th.text))
-        p.drawText(QRect(x, r.top() + 8, w - state_w, fm.height()), Qt.AlignmentFlag.AlignLeft,
+        p.drawText(QRect(x, r.top() + 12, w - state_w, fm.height()), Qt.AlignmentFlag.AlignLeft,
                    fm.elidedText(name, Qt.TextElideMode.ElideRight, w - state_w))
         p.setFont(small)
         p.setPen(QColor(th.error if failed else th.muted))
         state = job.error if failed else job.stage
         fs = QFontMetrics(small)
-        p.drawText(QRect(x + w - state_w, r.top() + 8, state_w, fs.height()),
+        p.drawText(QRect(x + w - state_w, r.top() + 12, state_w, fs.height()),
                    Qt.AlignmentFlag.AlignRight, fs.elidedText(state, Qt.TextElideMode.ElideRight, state_w))
         p.setPen(QColor(th.faint))
-        p.drawText(QRect(x, r.top() + 10 + fm.height(), w, fs.height()), Qt.AlignmentFlag.AlignLeft,
+        p.drawText(QRect(x, r.top() + 14 + fm.height(), w, fs.height()), Qt.AlignmentFlag.AlignLeft,
                    job.group)
         # barra
-        bar = QRectF(x, r.bottom() - 9, w, 3)
+        bar = QRectF(x, r.bottom() - 13, w, 4)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(th.selected))
-        p.drawRoundedRect(bar, 1.5, 1.5)
+        rail = QColor(th.text)
+        rail.setAlphaF(0.14)
+        p.setBrush(rail)
+        p.drawRoundedRect(bar, 2, 2)
         frac = 1.0 if job.finished else max(0.0, min(1.0, job.progress))
         p.setBrush(QColor(th.error if failed else (th.muted if done else th.accent)))
-        p.drawRoundedRect(QRectF(bar.left(), bar.top(), bar.width() * frac, bar.height()), 1.5, 1.5)
+        p.drawRoundedRect(QRectF(bar.left(), bar.top(), bar.width() * frac, bar.height()), 2, 2)
         p.restore()
 
 
@@ -1062,7 +1233,7 @@ class Switch(QAbstractButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         track = QRectF(1, 2, self.width() - 2, self.height() - 4)
-        off, on = QColor(t.selected), QColor(t.accent)
+        off, on = QColor(_blend(t.bg, t.text, 0.26)), QColor(t.accent)
         k = self._pos
         col = QColor(int(off.red() + (on.red() - off.red()) * k),
                      int(off.green() + (on.green() - off.green()) * k),
@@ -1072,82 +1243,180 @@ class Switch(QAbstractButton):
         p.drawRoundedRect(track, track.height() / 2, track.height() / 2)
         r = track.height() / 2 - 3
         x = track.left() + 3 + r + (track.width() - 6 - 2 * r) * k
-        p.setBrush(QColor("#ffffff"))
+        p.setBrush(QColor(_blend("#ffffff", t.accent_text, k)))
         p.drawEllipse(QPointF(x, track.center().y()), r, r)
 
 
-class ThemeCard(QAbstractButton):
-    """Miniatura de un tema: así se ve antes de elegirlo."""
+def _blend(a: str, b: str, k: float) -> str:
+    from .style import _mix
 
-    def __init__(self, key: str, name: str, preview: Theme | None, current: Theme,
-                 light: Theme | None = None) -> None:
+    return _mix(a, b, k)
+
+
+class PaletteCard(QAbstractButton):
+    """Una paleta: el icono de la app en sus colores y su nombre."""
+
+    def __init__(self, key: str, name: str, theme: Theme) -> None:
         super().__init__()
-        self.key, self.name = key, name
-        self.preview, self.light = preview, light  # light: segunda mitad del «Automático»
-        self.t = current
+        self.key, self.name, self.t = key, name, theme
         self.setCheckable(True)
-        self.setFixedSize(128, 96)
+        self.setFixedSize(104, 112)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip(name)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.setAccessibleName(f"Color {name}")
 
-    def _mini(self, p: QPainter, rect: QRectF, th: Theme) -> None:
-        p.setBrush(QColor(th.bg))
-        p.drawRect(rect)
-        side = QRectF(rect.left(), rect.top(), rect.width() * 0.26, rect.height())
-        p.setBrush(QColor(th.side))
-        p.drawRect(side)
-        x = side.right() + 8
-        for i, (w, c) in enumerate(((0.42, th.text), (0.3, th.muted), (0.36, th.text), (0.24, th.muted))):
-            p.setBrush(QColor(c))
-            p.drawRoundedRect(QRectF(x, rect.top() + 9 + i * 8, (rect.right() - x - 6) * (w / 0.42), 3.5), 1.5, 1.5)
-        bar = QRectF(x, rect.bottom() - 12, rect.right() - x - 8, 4)
-        p.setBrush(QColor(th.selected))
-        p.drawRoundedRect(bar, 2, 2)
-        g = QLinearGradient(bar.left(), 0, bar.right(), 0)
-        g.setColorAt(0, QColor(th.accent))
-        g.setColorAt(1, QColor(th.accent2))
-        p.setBrush(g)
-        p.drawRoundedRect(QRectF(bar.left(), bar.top(), bar.width() * 0.62, bar.height()), 2, 2)
+    def paintEvent(self, _e) -> None:  # noqa: ANN001, N802
+        from . import logo
+
+        t, on = self.t, self.isChecked()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setPen(Qt.PenStyle.NoPen)
+        if on:
+            c = QColor(t.accent)
+            c.setAlphaF(0.17)
+            p.setBrush(c)
+            p.drawRoundedRect(r, 22, 22)
+        elif self.underMouse() or self.hasFocus():
+            p.setBrush(t.frost())
+            p.drawRoundedRect(r, 22, 22)
+        tile = QRectF((self.width() - 62) / 2, 10, 62, 62)
+        logo.paint(p, tile, self.key, 17)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(t.accent) if on else t.hairline(), 2 if on else 1))
+        p.drawRoundedRect(tile, 17, 17)
+        f = scaled(self.font(), 1.0)
+        f.setWeight(QFont.Weight.Bold if on else QFont.Weight.Medium)
+        p.setFont(f)
+        p.setPen(QColor(t.accent if on else t.text))
+        p.drawText(QRectF(0, tile.bottom() + 6, self.width(), 24), Qt.AlignmentFlag.AlignCenter, self.name)
+
+
+class Elided(QLabel):
+    """Texto de una línea que acaba en «…» si no cabe."""
+
+    def paintEvent(self, _e) -> None:  # noqa: ANN001, N802
+        p = QPainter(self)
+        p.setFont(self.font())
+        p.setPen(self.palette().color(self.foregroundRole()))
+        r = self.contentsRect()
+        p.drawText(r, int(self.alignment()), QFontMetrics(self.font()).elidedText(
+            self.text(), Qt.TextElideMode.ElideRight, r.width()))
+
+
+# ====================================================================== botones de cristal
+class GlassButton(QAbstractButton):
+    """Botón redondo de cristal que se hunde un poco al pulsarlo."""
+
+    def __init__(self, theme: Theme, icon_name: str, tip: str, size: int = 56, icon_size: int = 26) -> None:
+        super().__init__()
+        self.t, self._icon, self._isz = theme, icon_name, icon_size
+        self.setFixedSize(size + 6, size + 6)
+        self.setToolTip(tip)
+        self.setAccessibleName(tip)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # solo con el teclado: al pulsar no roba el foco
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self._scale = 1.0
+        self._anim = QVariantAnimation(self, duration=110, easingCurve=QEasingCurve.Type.OutCubic)
+        self._anim.valueChanged.connect(self._set_scale)
+        self.pressed.connect(lambda: self._to(0.92))
+        self.released.connect(lambda: self._to(1.0))
+
+    def _set_scale(self, v) -> None:  # noqa: ANN001
+        self._scale = float(v)
+        self.update()
+
+    def _to(self, k: float) -> None:
+        self._anim.stop()
+        self._anim.setStartValue(self._scale)
+        self._anim.setEndValue(k)
+        self._anim.start()
+
+    def paintEvent(self, _e) -> None:  # noqa: ANN001, N802
+        from .glass import _rim
+
+        t = self.t
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.translate(self.width() / 2, self.height() / 2)
+        p.scale(self._scale, self._scale)
+        d = self.width() - 6
+        r = QRectF(-d / 2, -d / 2, d, d)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(t.frost(2.0 if self.underMouse() else 1.15))
+        p.drawEllipse(r)
+        _rim(p, r, d / 2, t)
+        if self.hasFocus():
+            p.setPen(QPen(QColor(t.accent), 1.5))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(r.adjusted(1, 1, -1, -1))
+        p.drawPixmap(QPointF(-self._isz / 2, -self._isz / 2), icons.pixmap(self._icon, t.text, self._isz))
+
+
+class Toggle(QAbstractButton):
+    """Icono que se enciende con el acento (aleatorio, repetir, ecualizador, modo DJ…)."""
+
+    def __init__(self, theme: Theme, icon_name: str, tip: str, w: int = 46, h: int = 38, icon_size: int = 20) -> None:
+        super().__init__()
+        self.t, self._icon, self._isz, self._on = theme, icon_name, icon_size, False
+        self.setFixedSize(w, h)
+        self.setToolTip(tip)
+        self.setAccessibleName(tip)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # solo con el teclado: al pulsar no roba el foco
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+
+    def set_state(self, on: bool, icon_name: str | None = None, tip: str | None = None) -> None:
+        if (on, icon_name or self._icon) != (self._on, self._icon):
+            self._on, self._icon = on, icon_name or self._icon
+            self.update()
+        if tip is not None:
+            self.setToolTip(tip)
+            self.setAccessibleName(tip)
 
     def paintEvent(self, _e) -> None:  # noqa: ANN001, N802
         t = self.t
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        card = QRectF(2, 2, self.width() - 4, 62)
-        clip = QPainterPath()
-        clip.addRoundedRect(card, 9, 9)
-        p.save()
-        p.setClipPath(clip)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setPen(QPen(QColor(t.accent), 1) if self.hasFocus() else Qt.PenStyle.NoPen)
+        c = QColor(t.accent)
+        c.setAlphaF(0.24)
+        if self._on:
+            p.setBrush(c)
+        elif self.underMouse():
+            p.setBrush(t.frost(1.7))
+        else:
+            p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        color = t.accent if self._on else t.text
+        p.setOpacity(1.0 if self._on or self.underMouse() else 0.82)
+        p.drawPixmap(QPointF((self.width() - self._isz) / 2, (self.height() - self._isz) / 2),
+                     icons.pixmap(self._icon, color, self._isz))
+
+
+class Capsule(QWidget):
+    """Varios botones dentro de una misma cápsula de cristal."""
+
+    def __init__(self, theme: Theme, *buttons: QWidget) -> None:
+        super().__init__()
+        self.t = theme
+        h = QHBoxLayout(self)
+        h.setContentsMargins(8, 5, 8, 5)
+        h.setSpacing(4)
+        for b in buttons:
+            h.addWidget(b)
+        self.adjustSize()
+
+    def paintEvent(self, _e) -> None:  # noqa: ANN001, N802
+        from .glass import _rim
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect())
         p.setPen(Qt.PenStyle.NoPen)
-        if self.preview is not None:
-            self._mini(p, card, self.preview)
-        else:  # automático: mitad oscuro, mitad claro
-            from .style import DARK, LIGHT
-
-            self._mini(p, card, DARK)
-            half = QPainterPath()
-            half.moveTo(card.right(), card.top())
-            half.lineTo(card.right(), card.bottom())
-            half.lineTo(card.left() + card.width() * 0.35, card.bottom())
-            half.lineTo(card.left() + card.width() * 0.65, card.top())
-            p.setClipPath(half, Qt.ClipOperation.IntersectClip)
-            self._mini(p, card, LIGHT)
-        p.restore()
-        sel = self.isChecked()
-        hover = self.underMouse()
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor(t.accent if sel else (t.faint if hover else t.border)), 2 if sel else 1))
-        p.drawRoundedRect(card.adjusted(-1, -1, 1, 1), 10, 10)
-        f = scaled(p.font(), 0.95)
-        f.setWeight(QFont.Weight.DemiBold if sel else QFont.Weight.Normal)
-        p.setFont(f)
-        p.setPen(QColor(t.text if sel else t.muted))
-        p.drawText(QRectF(0, card.bottom() + 6, self.width(), 22), Qt.AlignmentFlag.AlignHCenter, self.name)
-
-    def enterEvent(self, e) -> None:  # noqa: ANN001, N802
-        self.update()
-        super().enterEvent(e)
-
-    def leaveEvent(self, e) -> None:  # noqa: ANN001, N802
-        self.update()
-        super().leaveEvent(e)
+        p.setBrush(self.t.frost(1.1))
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        _rim(p, r, r.height() / 2, self.t)
