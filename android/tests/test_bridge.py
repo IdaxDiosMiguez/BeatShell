@@ -238,6 +238,21 @@ class SpotifyUser(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "no es un perfil"):
             b.spotify_profile("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M")
 
+    def test_people_are_found_by_their_visible_name(self):
+        from BeatShell.sources import spotify
+        html = '<script id="initialState" type="text/plain">' + json.dumps(self.PAGE) + "</script>"
+
+        def get(url, *_a, **_k):
+            if url.rstrip("/").endswith("/anagarcia"):
+                return html.encode()
+            raise spotify.NotFound("no")
+
+        with mock.patch.object(spotify, "_get", side_effect=get):
+            got = json.loads(b.find_users("Ana García"))
+            self.assertEqual([(p["id"], p["name"], p["total"]) for p in got], [("anagarcia", "Ana", 40)])
+            self.assertEqual(got[0]["playlists"][0]["cover"], "https://i/fiesta")
+            self.assertEqual(json.loads(b.find_users("Nadie Así")), [])
+
     def test_only_the_chosen_playlists_are_imported(self):
         from BeatShell.models import Track
         from BeatShell.sources import Collection, spotify

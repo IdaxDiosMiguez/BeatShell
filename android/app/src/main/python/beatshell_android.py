@@ -299,11 +299,24 @@ def spotify_profile(text: str) -> str:
     prof = spotify.user_playlists(uid)
     if not prof.playlists:
         raise RuntimeError(f"«{prof.name}» no tiene playlists públicas")
-    return json.dumps({
-        "name": prof.name, "thumb": prof.thumb, "total": prof.total,
+    return json.dumps(_profile(prof))
+
+
+def _profile(prof: Any) -> dict:
+    return {
+        "id": prof.id, "name": prof.name, "thumb": prof.thumb, "total": prof.total,
         "playlists": [{"ref": ref, "name": name, "cover": prof.covers.get(ref),
                        "url": "https://open.spotify.com/" + ref.replace(":", "/")} for ref, name in prof.playlists],
-    })
+    }
+
+
+@_network
+def find_users(name: str) -> str:
+    """Nombre visible → los perfiles que encajan, con foto y playlists, para reconocer el propio."""
+    _install_stubs()
+    from BeatShell.sources import spotify
+
+    return json.dumps([_profile(p) for p in spotify.find_users(name)])
 
 
 @_network

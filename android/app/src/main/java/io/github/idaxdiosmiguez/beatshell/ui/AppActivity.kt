@@ -343,12 +343,12 @@ fun App(vm: MainViewModel, intents: MutableStateFlow<Intent?>) {
                             },
                             onImportSpotify = {
                                 overlay.input("Importar de Spotify", clipboardLink(context), "Importar",
-                                    hint = "Tu nombre de usuario de Spotify, o el enlace de un perfil, una playlist o un álbum. De un perfil eliges qué playlists añadir.",
-                                    placeholder = "Usuario o enlace") {
+                                    hint = "Tu nombre tal y como sale en Spotify, o el enlace de un perfil, una playlist o un álbum. De un perfil eliges qué playlists añadir.",
+                                    placeholder = "Nombre o enlace") {
                                     when {
                                         isSpotifyLink(it) -> vm.importSpotify(it)
-                                        spotifyUser(it) != null -> vm.openSpotifyUser(it)
-                                        else -> vm.toast("Eso no es un usuario ni un enlace de Spotify")
+                                        spotifyName(it) != null && !looksLikeLink(it) -> vm.findPeople(it)
+                                        else -> vm.toast("Eso no es un nombre ni un enlace de Spotify")
                                     }
                                 }
                             })

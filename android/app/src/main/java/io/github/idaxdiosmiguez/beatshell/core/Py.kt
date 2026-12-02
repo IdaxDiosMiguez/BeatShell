@@ -32,7 +32,7 @@ data class SpotifyProfile(val name: String, val total: Int, val read: Int)
 data class SpotifyListRef(val ref: String, val name: String, val cover: String?, val url: String)
 
 /** Perfil de Spotify con sus playlists para elegir. [total] puede ser más de las que Spotify enseña. */
-data class SpotifyUserPage(val name: String, val thumb: String?, val total: Int, val playlists: List<SpotifyListRef>)
+data class SpotifyUserPage(val id: String, val name: String, val thumb: String?, val total: Int, val playlists: List<SpotifyListRef>)
 
 data class SpotifyImport(val collections: List<Collection>, val profile: SpotifyProfile?, val failed: List<String>)
 
@@ -117,10 +117,15 @@ object Py {
         importResult(call("import_spotify", link, progress))
 
     /** Quién es un usuario de Spotify y qué playlists públicas tiene. */
-    suspend fun spotifyProfile(link: String): SpotifyUserPage {
-        val o = JSONObject(call("spotify_profile", link))
+    suspend fun spotifyProfile(link: String): SpotifyUserPage = userPage(JSONObject(call("spotify_profile", link)))
+
+    /** Perfiles de Spotify que encajan con un nombre visible; los más probables, primero. */
+    suspend fun findSpotifyUsers(name: String): List<SpotifyUserPage> =
+        JSONArray(call("find_users", name)).let { a -> (0 until a.length()).map { userPage(a.getJSONObject(it)) } }
+
+    private fun userPage(o: JSONObject): SpotifyUserPage {
         val a = o.getJSONArray("playlists")
-        return SpotifyUserPage(o.getString("name"), o.optStringOrNull("thumb"), o.optInt("total"), (0 until a.length()).map { i ->
+        return SpotifyUserPage(o.getString("id"), o.getString("name"), o.optStringOrNull("thumb"), o.optInt("total"), (0 until a.length()).map { i ->
             a.getJSONObject(i).let { SpotifyListRef(it.getString("ref"), it.getString("name"), it.optStringOrNull("cover"), it.getString("url")) }
         })
     }

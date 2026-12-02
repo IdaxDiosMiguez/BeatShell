@@ -44,10 +44,11 @@ Requisitos: Android 7.0 o superior en un teléfono de 64 bits (prácticamente to
 - **Enlaces**: pega un enlace en la barra (o *Pegar enlace*), o compártelo desde YouTube, Spotify o el
   navegador con **Compartir → BeatShell**. Admite vídeos y playlists de YouTube y canciones, álbumes
   y playlists de Spotify (cada canción de Spotify se busca en YouTube al reproducirla).
-- **Importar de Spotify**: con tu **nombre de usuario** (*Buscar → Usuario de Spotify*: salen tus
-  playlists públicas y marcas las que quieras añadir), o con un enlace en
-  *Biblioteca → Importar de Spotify* (o compartiéndolo con BeatShell). El nombre de usuario está en Spotify,
-  en *Ajustes → Cuenta*: no es el nombre que se ve en el perfil.
+- **Importar de Spotify**: con tu **nombre**, tal y como sale en tu perfil (*Buscar → Perfil de Spotify*:
+  salen los perfiles que encajan con su foto y sus playlists, eliges el tuyo y marcas las que quieras
+  añadir), o con un enlace en *Biblioteca → Importar de Spotify* (o compartiéndolo con BeatShell).
+  Spotify no deja buscar personas sin iniciar sesión, así que se prueban las formas habituales de ese
+  nombre como usuario; si tu cuenta tiene un código aleatorio, usa el enlace de tu perfil.
   Con el enlace de una playlist o un álbum se guarda en la biblioteca; con el de un **perfil** también se
   eligen sus playlists (las 10 primeras: Spotify no enseña más sin cuenta). Se ven como en Spotify: portada,
   nombre y autor, y la portada del álbum en cada canción. Importar otra vez actualiza en vez de duplicar.
