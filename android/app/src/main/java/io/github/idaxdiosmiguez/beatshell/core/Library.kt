@@ -131,6 +131,17 @@ class Library private constructor(private val context: Context) {
         prefs.edit { putString("palette", id) }
     }
 
+    private val _sound = MutableStateFlow(SoundSettings.fromJson(prefs.getString("sound", null)))
+
+    /** Ecualizador y modo DJ. El servicio de reproducción lo escucha y lo aplica al momento. */
+    val sound: StateFlow<SoundSettings> = _sound.asStateFlow()
+
+    fun setSound(s: SoundSettings) {
+        if (s == _sound.value) return
+        _sound.value = s
+        prefs.edit { putString("sound", s.toJson()) }
+    }
+
     // ------------------------------------------------------------------ playlists
     private fun loadPlaylists(): List<Playlist> = runCatching {
         if (!playlistsFile.exists()) return emptyList()

@@ -179,6 +179,13 @@ class SearchAndMatch(unittest.TestCase):
         self.assertEqual([t["url"][-11:] for t in got], ["sssssssssss", "bbbbbbbbbbb", "aaaaaaaaaaa"])
         self.assertEqual(got[2]["title"], "Estopa - Vino Tinto (Karaoke)")
 
+    def test_radio(self):
+        many = [{"id": f"video{i:06d}", "title": f"Canción {i}", "channel": "X", "duration": 200} for i in range(40)]
+        with mock.patch.object(b._yt(), "_extract", return_value={"title": "Mix", "entries": many}) as m:
+            got = json.loads(b.radio(VID))
+        self.assertEqual(len(got["tracks"]), 25)
+        self.assertIn(f"list=RD{VID}", m.call_args.args[0])
+
     def test_empty_playlist(self):
         with mock.patch.object(b._yt(), "_extract", return_value={"title": "P", "entries": []}):
             with self.assertRaisesRegex(RuntimeError, "vacía o es privada"):
@@ -203,6 +210,59 @@ class SpotifyImport(unittest.TestCase):
             out = json.loads(b.import_spotify("Mira https://open.spotify.com/playlist/1?si=2", progress))
         self.assertEqual(seen, [(0.0, "1/2 · Mix")])
         self.assertEqual((out["collections"][0]["owner"], out["failed"], out["profile"]), ("Ana", ["Rota"], None))
+
+
+class SpotifyUser(unittest.TestCase):
+    def test_unknown_user_explains_what_to_write(self):
+        from BeatShell.sources import spotify
+        with mock.patch.object(spotify, "_get", side_effect=spotify.NotFound("404")):
+            with self.assertRaisesRegex(RuntimeError, "ningún usuario «pepe» .*Ajustes → Cuenta"):
+                b.import_spotify("spotify:user:pepe")
+
+    PAGE = {"entities": {"items": {"spotify:user:ana": {
+        "__typename": "User", "name": "Ana", "avatar": {"sources": [{"url": "https://i.scdn.co/image/foto", "width": 300}]},
+        "publicPlaylistsV2": {"totalCount": 40, "items": [
+            {"_uri": "spotify:playlist:aaa", "data": {"name": "Fiesta", "uri": "spotify:playlist:aaa",
+             "images": {"items": [{"sources": [{"url": "https://i/fiesta", "width": None}]}]}}},
+            {"_uri": "spotify:playlist:bbb", "data": {"name": "Sin portada", "uri": "spotify:playlist:bbb", "images": {"items": []}}}]}}}}}
+
+    def test_profile_lists_playlists_to_choose(self):
+        from BeatShell.sources import spotify
+        html = '<script id="initialState" type="text/plain">' + json.dumps(self.PAGE) + "</script>"
+        with mock.patch.object(spotify, "_get", return_value=html.encode()):
+            got = json.loads(b.spotify_profile("https://open.spotify.com/user/ana?si=1"))
+        self.assertEqual((got["name"], got["total"], got["thumb"]), ("Ana", 40, "https://i.scdn.co/image/foto"))
+        self.assertEqual(got["playlists"], [
+            {"ref": "playlist:aaa", "name": "Fiesta", "cover": "https://i/fiesta", "url": "https://open.spotify.com/playlist/aaa"},
+            {"ref": "playlist:bbb", "name": "Sin portada", "cover": None, "url": "https://open.spotify.com/playlist/bbb"}])
+        with self.assertRaisesRegex(RuntimeError, "no es un perfil"):
+            b.spotify_profile("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M")
+
+    def test_only_the_chosen_playlists_are_imported(self):
+        from BeatShell.models import Track
+        from BeatShell.sources import Collection, spotify
+        read = []
+
+        def fetch(ref, *_):
+            read.append(ref)
+            if ref == "playlist:rota":
+                raise spotify.SpotifyError("no")
+            return Collection(name=ref, tracks=[] if ref == "playlist:vacia" else [Track(title="A", thumb="x")])
+
+        with mock.patch.object(spotify, "fetch", side_effect=fetch):
+            got = json.loads(b.import_spotify_playlists(json.dumps([["playlist:a", "A"], ["playlist:rota", "Rota"], ["playlist:vacia", "Vacía"]])))
+            self.assertEqual(read, ["playlist:a", "playlist:rota", "playlist:vacia"])
+            self.assertEqual(([c["name"] for c in got["collections"]], got["failed"]), (["playlist:a"], ["Rota", "Vacía"]))
+            with self.assertRaisesRegex(RuntimeError, "no ha dejado leer"):
+                b.import_spotify_playlists(json.dumps([["playlist:vacia", "Vacía"]]))
+
+    def test_encoded_names_are_decoded(self):
+        from BeatShell.sources import spotify
+        prof = spotify.Profile(id="x", name="X", playlists=[])
+        with mock.patch.object(spotify, "user_playlists", return_value=prof) as m:
+            with self.assertRaisesRegex(RuntimeError, "no tiene playlists públicas"):
+                b.import_spotify("spotify:user:spotifyespa%C3%B1a")
+        self.assertEqual(m.call_args.args[0], "spotifyespaña")
 
 
 class UpdateYtdlp(unittest.TestCase):

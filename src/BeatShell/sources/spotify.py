@@ -36,6 +36,10 @@ class RateLimited(SpotifyError):
     pass
 
 
+class NotFound(SpotifyError):
+    pass
+
+
 def _get(url: str, headers: dict[str, str] | None = None, data: bytes | None = None,
          retries: int = 2) -> bytes:
     req = urllib.request.Request(url, data=data, headers={"User-Agent": _UA, **(headers or {})})
@@ -45,7 +49,7 @@ def _get(url: str, headers: dict[str, str] | None = None, data: bytes | None = N
                 return resp.read()
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
-                raise SpotifyError("Spotify no encuentra ese enlace (¿es privado?)") from None
+                raise NotFound("Spotify no encuentra ese enlace (¿es privado?)") from None
             if exc.code == 429:  # demasiadas peticiones seguidas: esperamos un poco y otra vez
                 if attempt < retries:
                     wait = exc.headers.get("Retry-After") if exc.headers else None
@@ -227,6 +231,7 @@ class Profile:
     playlists: list[tuple[str, str]] = field(default_factory=list)  # ('playlist:ID', nombre)
     total: int = 0  # playlists públicas que tiene (puede ser más de las que se leyeron)
     thumb: str | None = None  # foto de perfil
+    covers: dict[str, str] = field(default_factory=dict)  # 'playlist:ID' → portada
 
     @property
     def url(self) -> str:
@@ -236,7 +241,7 @@ class Profile:
 def _profile_page(uid: str) -> Profile:
     html = _get(f"https://open.spotify.com/user/{urllib.parse.quote(uid)}",
                 headers={"User-Agent": _MOBILE_UA}).decode("utf-8", "replace")
-    name, playlists, total, thumb = uid, [], 0, None
+    name, playlists, total, thumb, covers = uid, [], 0, None, {}
     m = re.search(r'<script id="initialState"[^>]*>(.*?)</script>', html, re.S)
     if m:
         try:
@@ -257,7 +262,11 @@ def _profile_page(uid: str) -> Profile:
                 data = it.get("data") or {}
                 uri = data.get("uri") or it.get("_uri") or ""
                 if uri.startswith("spotify:playlist:"):
-                    playlists.append((f"playlist:{uri.rsplit(':', 1)[1]}", data.get("name") or "Playlist"))
+                    ref = f"playlist:{uri.rsplit(':', 1)[1]}"
+                    playlists.append((ref, data.get("name") or "Playlist"))
+                    images = (data.get("images") or {}).get("items") or [{}]
+                    if cover := _best_image(images[0].get("sources")):
+                        covers[ref] = cover
             total = pub.get("totalCount") or len(playlists)
     if not playlists:  # si cambian el formato, al menos los enlaces de la página
         seen = dict.fromkeys(re.findall(r'href="/playlist/([A-Za-z0-9]{22})"', html))
@@ -265,7 +274,7 @@ def _profile_page(uid: str) -> Profile:
         total = max(total, len(playlists))
     if not m and not playlists:
         raise SpotifyError("No se pudo leer ese perfil de Spotify")
-    return Profile(id=uid, name=name, playlists=playlists, total=total, thumb=thumb)
+    return Profile(id=uid, name=name, playlists=playlists, total=total, thumb=thumb, covers=covers)
 
 
 def _profile_api(uid: str, client_id: str, secret: str) -> Profile:
@@ -273,18 +282,20 @@ def _profile_api(uid: str, client_id: str, secret: str) -> Profile:
     q = urllib.parse.quote(uid)
     user = _api(f"users/{q}", tok)
     page = _api(f"users/{q}/playlists?limit=50", tok)
-    playlists = []
+    playlists, covers = [], {}
     while True:
         for p in page.get("items") or []:
             # La API también devuelve las playlists que sigue: nos quedamos con las suyas.
             if p and p.get("id") and ((p.get("owner") or {}).get("id") or "").lower() == uid.lower():
                 playlists.append((f"playlist:{p['id']}", p.get("name") or "Playlist"))
+                if cover := _best_image(p.get("images")):
+                    covers[f"playlist:{p['id']}"] = cover
         if not page.get("next"):
             break
         page = _api(page["next"], tok)
     imgs = user.get("images") or []
     return Profile(id=uid, name=user.get("display_name") or uid, playlists=playlists,
-                   total=len(playlists), thumb=_best_image(imgs))
+                   total=len(playlists), thumb=_best_image(imgs), covers=covers)
 
 
 def user_playlists(uid: str, client_id: str = "", secret: str = "") -> Profile:
@@ -294,7 +305,11 @@ def user_playlists(uid: str, client_id: str = "", secret: str = "") -> Profile:
             return _profile_api(uid, client_id, secret)
         except SpotifyError:
             pass
-    return _profile_page(uid)
+    try:
+        return _profile_page(uid)
+    except NotFound:
+        raise SpotifyError(f"No hay ningún usuario «{uid}» en Spotify. Tiene que ser el nombre de usuario "
+                           "(en Spotify: Ajustes → Cuenta), no el nombre que se ve en el perfil") from None
 
 
 @dataclass
@@ -328,10 +343,20 @@ def import_link(text: str, client_id: str = "", secret: str = "",
     prof = user_playlists(value, client_id, secret)
     if not prof.playlists:
         raise SpotifyError(f"«{prof.name}» no tiene playlists públicas")
-    out = ImportResult([], profile=prof)
-    for i, (ref, name) in enumerate(prof.playlists):
+    out = import_playlists(prof.playlists, client_id, secret, progress)
+    out.profile = prof
+    if not out.collections:
+        raise SpotifyError(f"No se pudo leer ninguna playlist de «{prof.name}»")
+    return out
+
+
+def import_playlists(refs: list[tuple[str, str]], client_id: str = "", secret: str = "",
+                     progress: Callable[[int, int, str], None] | None = None) -> ImportResult:
+    """Lee unas cuantas playlists, como las de `Profile.playlists`: [('playlist:ID', nombre), …]."""
+    out = ImportResult([])
+    for i, (ref, name) in enumerate(refs):
         if progress:
-            progress(i, len(prof.playlists), name)
+            progress(i, len(refs), name)
         try:
             col = fetch(ref, client_id, secret)
         except RateLimited:
@@ -345,8 +370,6 @@ def import_link(text: str, client_id: str = "", secret: str = "",
             out.collections.append(col)
         else:
             out.failed.append(name)
-    if not out.collections:
-        raise SpotifyError(f"No se pudo leer ninguna playlist de «{prof.name}»")
     # Las portadas, al final: si Spotify limita las peticiones solo se pierden portadas.
     fill_covers([t for c in out.collections for t in c.tracks])
     return out

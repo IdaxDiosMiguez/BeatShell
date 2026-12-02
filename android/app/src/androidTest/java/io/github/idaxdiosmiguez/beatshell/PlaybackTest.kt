@@ -2,9 +2,12 @@ package io.github.idaxdiosmiguez.beatshell
 
 import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.idaxdiosmiguez.beatshell.core.Eq
 import io.github.idaxdiosmiguez.beatshell.core.Library
 import io.github.idaxdiosmiguez.beatshell.core.Session
+import io.github.idaxdiosmiguez.beatshell.core.SoundSettings
 import io.github.idaxdiosmiguez.beatshell.core.Track
+import io.github.idaxdiosmiguez.beatshell.playback.DjMixer
 import io.github.idaxdiosmiguez.beatshell.ui.PlayerController
 import io.github.idaxdiosmiguez.beatshell.ui.PlayerUi
 import kotlinx.coroutines.CoroutineScope
@@ -37,6 +40,7 @@ class PlaybackTest : AppOnScreen() {
 
     @Before fun connect() {
         resetPlayer()
+        onMain { cleanLibrary() }
         onMain { player = PlayerController(appContext).apply { connect() } }
         waitUntil("conectado") { ui.connected }
         scope.launch { player.messages.collect { messages += it } }
@@ -211,5 +215,76 @@ class PlaybackTest : AppOnScreen() {
         onMain { player.seekTo(4_000) }
         waitUntil("pasa a la de Spotify") { ui.isPlaying && ui.current?.title == "SP" && player.progress.value.positionMs > 300 }
         assertTrue(messages.isEmpty())
+    }
+
+    // ------------------------------------------------------------------ ecualizador y modo DJ
+    private fun sound(fn: (SoundSettings) -> SoundSettings) = Library.get(appContext).let { it.setSound(fn(it.sound.value)) }
+
+    /** A falta de [ms] para que acabe la canción que suena. */
+    private fun jumpToEnd(ms: Long) = onMain { player.seekTo(40_000 - ms) }
+
+    @Test fun cambiar_el_ecualizador_en_marcha_no_corta_el_sonido() {
+        play("A")
+        for (p in Eq.PRESETS) {
+            sound { it.copy(preset = p.name) }
+            Thread.sleep(120)
+            assertTrue(p.name, ui.isPlaying)
+        }
+        val before = player.progress.value.positionMs
+        waitUntil("sigue avanzando") { player.progress.value.positionMs > before + 600 }
+    }
+
+    @Test fun modo_dj_funde_una_cancion_con_la_siguiente() {
+        DjMixer.lastFade = null
+        sound { it.copy(dj = true, crossfade = 4) }
+        play("AB", seconds = 40)
+        jumpToEnd(18_000)
+        waitUntil("entra B antes de que acabe A", 19_000) { ui.current?.title == "B" }
+        val f = DjMixer.lastFade!!
+        assertTrue("$f", f.ms in 3_700..4_000 && f.leftMs <= 4_000)
+        assertTrue("desfase: $f", kotlin.math.abs(f.driftMs) <= 25)
+        waitUntil("B suena desde el principio", 3_000) { ui.isPlaying && player.progress.value.positionMs in 100..3_500 }
+        waitUntil("y sigue tras el fundido", 9_000) { ui.isPlaying && player.progress.value.positionMs > 5_000 }
+        assertTrue(messages.isEmpty())
+    }
+
+    @Test fun modo_dj_se_puede_pausar_y_saltar_en_pleno_fundido() {
+        DjMixer.lastFade = null
+        sound { it.copy(dj = true, crossfade = 6) }
+        play("ABC", seconds = 40)
+        jumpToEnd(20_000)
+        waitUntil("fundido", 22_000) { DjMixer.lastFade != null && ui.isPlaying && ui.current?.title == "B" }
+        onMain { player.togglePlay() }
+        waitUntil("pausa") { !ui.isPlaying }
+        Thread.sleep(1_500)
+        assertEquals("B", ui.current?.title)
+        onMain { player.togglePlay() }
+        waitUntil("sigue") { ui.isPlaying }
+        onMain { player.next() }
+        waitUntil("C") { ui.isPlaying && ui.current?.title == "C" }
+    }
+
+    @Test fun modo_dj_cancela_el_fundido_si_vuelves_atras() {
+        DjMixer.lastFade = null
+        sound { it.copy(dj = true, crossfade = 4) }
+        play("AB", seconds = 40)
+        jumpToEnd(16_500)
+        Thread.sleep(5_000)
+        onMain { player.seekTo(5_000) }  // justo mientras se sincroniza
+        Thread.sleep(4_000)
+        assertEquals("A", ui.current?.title)
+        assertTrue(ui.isPlaying && DjMixer.lastFade == null)
+        jumpToEnd(18_000)
+        waitUntil("funde igualmente la próxima vez", 19_000) { ui.current?.title == "B" && DjMixer.lastFade != null }
+    }
+
+    @Test fun modo_dj_respeta_repetir_una_y_el_final_de_la_cola() {
+        DjMixer.lastFade = null
+        sound { it.copy(dj = true, crossfade = 4) }
+        play("AB", start = 1, seconds = 40)
+        jumpToEnd(15_000)
+        waitUntil("acaba la cola sin fundido", 20_000) { !ui.isPlaying }
+        assertEquals(null, DjMixer.lastFade)
+        assertEquals("B", ui.current?.title)
     }
 }

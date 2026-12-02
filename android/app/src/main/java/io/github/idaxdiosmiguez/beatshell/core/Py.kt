@@ -9,6 +9,7 @@ import com.chaquo.python.android.AndroidPlatform
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -26,6 +27,12 @@ class BeatShellError(
 ) : Exception(message)
 
 data class SpotifyProfile(val name: String, val total: Int, val read: Int)
+
+/** Una playlist pública de un perfil, todavía sin leer. */
+data class SpotifyListRef(val ref: String, val name: String, val cover: String?, val url: String)
+
+/** Perfil de Spotify con sus playlists para elegir. [total] puede ser más de las que Spotify enseña. */
+data class SpotifyUserPage(val name: String, val thumb: String?, val total: Int, val playlists: List<SpotifyListRef>)
 
 data class SpotifyImport(val collections: List<Collection>, val profile: SpotifyProfile?, val failed: List<String>)
 
@@ -96,7 +103,7 @@ object Py {
     internal fun cleanMessage(raw: String?): String {
         val first = (raw ?: "Error desconocido").lineSequence().first()
         // "YouTubeError: mensaje" → "mensaje" (a veces con el módulo delante)
-        return first.replace(Regex("^[A-Za-z_.]*(Error|Exception): "), "").ifBlank { "Error desconocido" }
+        return first.replace(Regex("^[A-Za-z_][\\w.]*: "), "").ifBlank { "Error desconocido" }
     }
 
     // ------------------------------------------------------------------ API
@@ -106,8 +113,24 @@ object Py {
     suspend fun resolve(text: String): Collection = Collection.fromJson(call("resolve", text))
 
     /** Enlace de Spotify (playlist, álbum o perfil entero) → playlists para guardar. */
-    suspend fun importSpotify(link: String, progress: PyProgress): SpotifyImport {
-        val o = JSONObject(call("import_spotify", link, progress))
+    suspend fun importSpotify(link: String, progress: PyProgress): SpotifyImport =
+        importResult(call("import_spotify", link, progress))
+
+    /** Quién es un usuario de Spotify y qué playlists públicas tiene. */
+    suspend fun spotifyProfile(link: String): SpotifyUserPage {
+        val o = JSONObject(call("spotify_profile", link))
+        val a = o.getJSONArray("playlists")
+        return SpotifyUserPage(o.getString("name"), o.optStringOrNull("thumb"), o.optInt("total"), (0 until a.length()).map { i ->
+            a.getJSONObject(i).let { SpotifyListRef(it.getString("ref"), it.getString("name"), it.optStringOrNull("cover"), it.getString("url")) }
+        })
+    }
+
+    /** Lee las playlists elegidas de un perfil. */
+    suspend fun importSpotifyPlaylists(lists: List<SpotifyListRef>, progress: PyProgress): SpotifyImport =
+        importResult(call("import_spotify_playlists", JSONArray(lists.map { JSONArray(listOf(it.ref, it.name)) }).toString(), progress))
+
+    private fun importResult(json: String): SpotifyImport {
+        val o = JSONObject(json)
         val cols = o.getJSONArray("collections")
         val failed = o.optJSONArray("failed")
         return SpotifyImport(
@@ -141,6 +164,9 @@ object Py {
     /** Busca en YouTube la mejor versión de una canción de Spotify. */
     fun matchBlocking(track: Track, exclude: String = ""): Track =
         Track.fromJson(callBlocking("match", track.toJson().toString(), exclude))
+
+    /** Canciones parecidas a un vídeo de YouTube. */
+    suspend fun radio(videoId: String): List<Track> = Collection.fromJson(call("radio", videoId)).tracks
 
     /** Versiones posibles de una canción de Spotify para elegir a mano. */
     suspend fun matchCandidates(track: Track): List<Track> =

@@ -32,6 +32,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
@@ -81,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import io.github.idaxdiosmiguez.beatshell.core.SoundSettings
 import io.github.idaxdiosmiguez.beatshell.core.fmtTime
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -177,7 +180,8 @@ fun SeekBar(fraction: Float, label: String, onDrag: (Float?) -> Unit, onSeek: (F
 
 @Composable
 fun FullPlayer(
-    ui: PlayerUi, player: PlayerController, onCollapse: () -> Unit, onQueue: () -> Unit, onMenu: () -> Unit,
+    ui: PlayerUi, player: PlayerController, sound: SoundSettings, onCollapse: () -> Unit, onQueue: () -> Unit,
+    onEqualizer: () -> Unit, onDj: () -> Unit, onMenu: () -> Unit,
 ) {
     val c = LocalBs.current
     val t = ui.current
@@ -208,7 +212,7 @@ fun FullPlayer(
                         Column(Modifier.weight(1.2f).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
                             PlayerTop(ui, onCollapse, onMenu)
                             Spacer(Modifier.weight(1f))
-                            Controls(ui, player, onQueue, compact = true)
+                            Controls(ui, player, sound, onQueue, onEqualizer, onDj, compact = true)
                         }
                     }
                 } else {
@@ -216,7 +220,7 @@ fun FullPlayer(
                         Spacer(Modifier.height(6.dp))
                         PlayerTop(ui, onCollapse, onMenu)
                         Artwork(ui, player, Modifier.weight(1f).fillMaxWidth())
-                        Column(Modifier.widthIn(max = 480.dp)) { Controls(ui, player, onQueue, compact = this@BoxWithConstraints.maxHeight < 620.dp) }
+                        Column(Modifier.widthIn(max = 480.dp)) { Controls(ui, player, sound, onQueue, onEqualizer, onDj, compact = this@BoxWithConstraints.maxHeight < 620.dp) }
                     }
                 }
             }
@@ -281,7 +285,9 @@ private fun Artwork(ui: PlayerUi, player: PlayerController, modifier: Modifier) 
 }
 
 @Composable
-private fun Controls(ui: PlayerUi, player: PlayerController, onQueue: () -> Unit, compact: Boolean) {
+private fun Controls(
+    ui: PlayerUi, player: PlayerController, sound: SoundSettings, onQueue: () -> Unit, onEqualizer: () -> Unit, onDj: () -> Unit, compact: Boolean,
+) {
     val c = LocalBs.current
     val t = ui.current
     val progress by player.progress.collectAsState()
@@ -317,10 +323,10 @@ private fun Controls(ui: PlayerUi, player: PlayerController, onQueue: () -> Unit
         GlassIconButton(Icons.Rounded.SkipNext, "Siguiente", size = 60.dp, iconSize = 34.dp, onClick = player::next)
     }
     Spacer(Modifier.height(if (compact) 10.dp else 24.dp))
-    // Aleatorio, repetir y cola en una cápsula.
+    // Aleatorio, repetir, ecualizador, modo DJ y cola en una cápsula.
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
         Row(Modifier.glass(RoundedCornerShape(50), GlassLevel.Button).padding(horizontal = 6.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             Toggle(Icons.Rounded.Shuffle, "Aleatorio", ui.shuffle, if (ui.shuffle) "Activado" else "Desactivado", player::toggleShuffle)
             Toggle(
                 if (ui.repeat == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, "Repetir",
@@ -331,6 +337,8 @@ private fun Controls(ui: PlayerUi, player: PlayerController, onQueue: () -> Unit
                     else -> "Desactivado"
                 }, player::cycleRepeat,
             )
+            Toggle(Icons.Rounded.GraphicEq, "Ecualizador", sound.eqOn, sound.preset, onEqualizer)
+            Toggle(Icons.Rounded.Album, "Modo DJ", sound.dj, if (sound.dj) "Activado" else "Desactivado", onDj)
             Toggle(Icons.AutoMirrored.Rounded.QueueMusic, "Ver la cola", false, null, onQueue)
         }
     }
@@ -341,7 +349,7 @@ private fun Controls(ui: PlayerUi, player: PlayerController, onQueue: () -> Unit
 private fun Toggle(icon: ImageVector, label: String, on: Boolean, state: String?, onClick: () -> Unit) {
     val c = LocalBs.current
     Box(
-        Modifier.size(56.dp, 44.dp).clip(RoundedCornerShape(50))
+        Modifier.size(54.dp, 46.dp).clip(RoundedCornerShape(50))
             .background(if (on) c.accent.copy(alpha = 0.24f) else androidx.compose.ui.graphics.Color.Transparent)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { if (state != null) stateDescription = state },

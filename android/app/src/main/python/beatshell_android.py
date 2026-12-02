@@ -284,6 +284,45 @@ def import_spotify(text: str, progress: Any = None) -> str:
             progress.update(i / max(n, 1), f"{i + 1}/{n} · {name}")
 
     res = spotify.import_link(extract_link(text) or text, progress=step)
+    return _import_result(res)
+
+
+@_network
+def spotify_profile(text: str) -> str:
+    """Enlace o `spotify:user:…` → quién es y sus playlists públicas, para elegir cuáles añadir."""
+    _install_stubs()
+    from BeatShell.sources import classify, spotify
+
+    kind, uid = classify(extract_link(text) or text)
+    if kind != "spotify_user":
+        raise RuntimeError("Eso no es un perfil de Spotify")
+    prof = spotify.user_playlists(uid)
+    if not prof.playlists:
+        raise RuntimeError(f"«{prof.name}» no tiene playlists públicas")
+    return json.dumps({
+        "name": prof.name, "thumb": prof.thumb, "total": prof.total,
+        "playlists": [{"ref": ref, "name": name, "cover": prof.covers.get(ref),
+                       "url": "https://open.spotify.com/" + ref.replace(":", "/")} for ref, name in prof.playlists],
+    })
+
+
+@_network
+def import_spotify_playlists(refs_json: str, progress: Any = None) -> str:
+    """Las playlists elegidas de un perfil ([[ref, nombre], …]) → listas para guardar."""
+    _install_stubs()
+    from BeatShell.sources import spotify
+
+    def step(i: int, n: int, name: str) -> None:
+        if progress is not None:
+            progress.update(i / max(n, 1), f"{i + 1}/{n} · {name}")
+
+    res = spotify.import_playlists([(ref, name) for ref, name in json.loads(refs_json)], progress=step)
+    if not res.collections:
+        raise RuntimeError("Spotify no ha dejado leer esas playlists: están vacías o hay que esperar un minuto")
+    return _import_result(res)
+
+
+def _import_result(res: Any) -> str:
     prof = res.profile
     return json.dumps({
         "profile": None if prof is None else {
@@ -407,6 +446,13 @@ def match_candidates(track_json: str) -> str:
 
     tracks = _yt().match_candidates(Track.from_dict(json.loads(track_json)))
     return json.dumps({"name": "", "tracks": [_track(t) for t in tracks]})
+
+
+@_network
+def radio(video: str, limit: int = 25) -> str:
+    """Canciones parecidas a un vídeo (la «radio» de YouTube), para el modo DJ."""
+    col = _yt().playlist(f"https://www.youtube.com/watch?v={video}&list=RD{video}")
+    return json.dumps({"name": col.name, "tracks": [_track(t) for t in col.tracks[:limit]]})
 
 
 # --------------------------------------------------------------------- descargas

@@ -222,6 +222,37 @@ class UiTest {
         button("Importar playlists.json").assertIsDisplayed()
     }
 
+    @Test fun ecualizador_y_modo_dj_desde_el_reproductor_y_ajustes() {
+        openPlaylist("Uno", "Dos")
+        button("Reproducir").performClick()
+        waitDesc("Pausa")
+        rule.onNode(androidx.compose.ui.test.SemanticsMatcher("abre") { it.config.getOrElseNullable(SemanticsActions.OnClick) { null }?.label == "Abrir el reproductor" }).performClick()
+        waitDesc("Ecualizador")
+        desc("Ecualizador").performClick()
+        waitText("Sin cambios: el sonido tal cual")
+        button("Graves+").performClick()
+        waitText("Más pegada en los bajos")
+        assertEquals("Graves+", lib.sound.value.preset)
+        // Tocar una banda parte del ajuste elegido.
+        desc("1k hercios").performSemanticsAction(SemanticsActions.SetProgress) { it(-4f) }
+        waitText("Tu propio ajuste")
+        assertEquals(listOf(6f, 5f, 4f, 2f, 0f, -4f, 0f, 0f, 0f, 0f), lib.sound.value.gains)
+        desc("31 hercios").performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(0f, -60f)); moveBy(androidx.compose.ui.geometry.Offset(0f, -400f)); up() }
+        rule.waitUntil { lib.sound.value.gains[0] == 12f }
+        back()
+        desc("Modo DJ").performClick()
+        waitText("Modo DJ: fundidos de 8 s")
+        assertTrue(lib.sound.value.dj)
+        back()
+        back()  // de la playlist a la biblioteca
+        button("Ajustes").performClick()
+        rule.onNode(isToggleable() and hasText("Modo DJ")).performScrollTo().assertIsOn()
+        desc("Fundido más corto").performScrollTo().performClick()
+        waitText("Fundido de 7 s")
+        rule.onNode(isToggleable() and hasText("Modo DJ")).performScrollTo().performClick().assertIsOff()
+        assertEquals(7, lib.sound.value.crossfade)
+    }
+
     @Test fun el_icono_cambia_de_color_al_salir_de_la_app() {
         fun launcherIcons() = appContext.packageManager.queryIntentActivities(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(appContext.packageName), 0).map { it.activityInfo.name.substringAfterLast('.') }
@@ -230,7 +261,8 @@ class UiTest {
         button("Ajustes").performClick()
         fun option(p: String) = rule.onNode(hasText(p) and hasClickAction())
         option("Game Boy").performScrollTo().assertIsSelected()
-        option("Sunset").performScrollTo().performClick().assertIsSelected()
+        rule.onNodeWithText("Software libre", substring = true).performScrollTo()  // que no quede debajo de las pestañas
+        option("Sunset").performClick().assertIsSelected()
         assertEquals(listOf("MainActivity"), launcherIcons())  // con la app delante no se toca
         rule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
         waitUntil("icono nuevo") { launcherIcons() == listOf("IconSunset") }
@@ -250,7 +282,7 @@ class UiTest {
         button("Importar de Spotify").performClick()
         rule.onNode(hasSetTextAction()).performTextReplacement("https://example.com")
         button("Importar").performClick()
-        waitText("Eso no es un enlace de Spotify")
+        waitText("Eso no es un usuario ni un enlace de Spotify")
     }
 
     @Test fun compartir_un_enlace_que_no_vale_lo_explica() {
@@ -261,6 +293,33 @@ class UiTest {
         back()  // atrás limpia la búsqueda en vez de cerrar la app
         waitText("Busca lo que quieras escuchar")
         rule.activity.intent = launch  // ActivityScenario reconoce la actividad por su intent
+    }
+
+    @NeedsNetwork
+    @Test fun buscar_por_usuario_de_spotify_y_elegir_playlists() {
+        button("Usuario de Spotify").performClick().assertIsSelected()
+        val field = rule.onNode(hasSetTextAction())
+        field.performTextInput("no soy un usuario")
+        field.performImeAction()
+        waitText("no lleva espacios")
+        field.performTextReplacement("@SpotifyEspaña")  // con arroba y mayúsculas también vale
+        field.performImeAction()
+        rule.waitUntil("perfil", 60_000) { rule.onAllNodesWithText("Elige las playlists", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(rule.onAllNodes(hasText("Añadir", substring = true) and hasClickAction()).fetchSemanticsNodes().isEmpty())  // aún no hay nada marcado
+        button("Elegir todas").performClick()
+        button("Añadir 2 playlists").assertIsDisplayed()
+        button("Favoritos").performClick().assertIsOff()  // está vacía
+        button("Eighties").assertIsOn()
+        button("Añadir 1 playlist").performClick()
+        rule.waitUntil("añadida", 60_000) { lib.playlists.value.size == 1 }
+        assertEquals("Eighties", lib.playlists.value[0].name)
+        waitText("Reproducir")  // se abre la que se ha añadido
+        // Al volver, el perfil sigue ahí y dice cuál tienes ya.
+        tab("Buscar").performClick()
+        waitText("Ya está en tu biblioteca")
+        rule.onNode(hasSetTextAction()).performTextReplacement("noexisteesteusuario99881")
+        rule.onNode(hasSetTextAction()).performImeAction()
+        rule.waitUntil("error", 30_000) { rule.onAllNodesWithText("No hay ningún usuario", substring = true).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test fun borrar_el_texto_del_buscador() {

@@ -1,16 +1,22 @@
 package io.github.idaxdiosmiguez.beatshell.ui
 
 import android.app.Application
+import androidx.annotation.OptIn
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.util.UnstableApi
 import io.github.idaxdiosmiguez.beatshell.core.BeatShellError
 import io.github.idaxdiosmiguez.beatshell.core.Collection
 import io.github.idaxdiosmiguez.beatshell.core.KIND_ALBUM
 import io.github.idaxdiosmiguez.beatshell.core.KIND_PLAYLIST
 import io.github.idaxdiosmiguez.beatshell.core.Library
 import io.github.idaxdiosmiguez.beatshell.core.Py
+import io.github.idaxdiosmiguez.beatshell.core.PyProgress
+import io.github.idaxdiosmiguez.beatshell.core.SpotifyImport
+import io.github.idaxdiosmiguez.beatshell.core.SpotifyUserPage
 import io.github.idaxdiosmiguez.beatshell.core.Track
 import io.github.idaxdiosmiguez.beatshell.download.Downloads
+import io.github.idaxdiosmiguez.beatshell.playback.PlaybackService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -31,6 +37,13 @@ private val SPOTIFY_LINK_RE = Regex("""https?://open\.spotify\.com/\S+|spotify:(
 /** Primer enlace de Spotify dentro de un texto (p. ej. del portapapeles). */
 fun spotifyLinkIn(text: String): String? = SPOTIFY_LINK_RE.find(text)?.value?.trimEnd(')', '.', ',', ';', '»', '"', '\'')
 
+/**
+ * Lo escrito como nombre de usuario de Spotify, listo para `spotify:user:…`, o null si no puede serlo.
+ * Son siempre en minúsculas; se admite con @ delante.
+ */
+fun spotifyUser(text: String): String? =
+    text.trim().removePrefix("@").lowercase().takeIf { Regex("""[^\s/?#&:@]{2,64}""").matches(it) }
+
 /** ¿Es un enlace lo que se ha escrito o compartido, aunque venga con texto alrededor? */
 fun looksLikeLink(text: String) = Regex("""https?://\S+|spotify:(track|album|playlist):\w+""").containsMatchIn(text)
 
@@ -39,14 +52,20 @@ data class SearchUi(
     val loadingText: String = "",
     val results: Collection? = null,
     val error: String? = null,
+    /** Perfil de Spotify cuyas playlists se están eligiendo. */
+    val profile: SpotifyUserPage? = null,
 )
 
+@OptIn(UnstableApi::class)
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     val library = Library.get(app)
     val player = PlayerController(app)
 
     /** Texto de la barra de búsqueda (también se rellena con los enlaces compartidos). */
     val query = MutableStateFlow("")
+
+    /** El buscador está en «Usuario de Spotify»: lo que se escribe es un perfil que importar. */
+    val userMode = MutableStateFlow(false)
 
     private val _search = MutableStateFlow(SearchUi())
     val search: StateFlow<SearchUi> = _search.asStateFlow()
@@ -62,6 +81,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     init {
         player.connect()
         viewModelScope.launch { player.messages.collect { _toasts.emit(it) } }
+        viewModelScope.launch { PlaybackService.notices.collect { _toasts.emit(it) } }
     }
 
     override fun onCleared() {
@@ -73,12 +93,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ------------------------------------------------------------------ buscar / abrir enlaces
+    /** Buscar desde la barra: canciones o, en ese modo, el perfil de un usuario de Spotify. */
+    fun submitQuery() {
+        val t = query.value.trim()
+        if (userMode.value && t.isNotEmpty() && !looksLikeLink(t)) openSpotifyUser(t) else submit(t)
+    }
+
+    /** Busca un usuario de Spotify, como si se pegara el enlace de su perfil. */
+    fun openSpotifyUser(name: String) {
+        val user = spotifyUser(name)
+        if (user == null) { toast("Eso no parece un nombre de usuario de Spotify: no lleva espacios"); return }
+        query.value = name.trim()
+        userMode.value = true
+        openProfile("spotify:user:" + android.net.Uri.encode(user))
+    }
+
     /** Texto de la barra o compartido desde otra app: búsqueda o enlace de YouTube/Spotify. */
     fun submit(text: String, autoplay: Boolean = false) {
         val t = text.trim()
         if (t.isEmpty()) return
-        if (isSpotifyProfile(t)) { importSpotify(t); return }  // un perfil se importa, no se reproduce
         query.value = t
+        if (isSpotifyProfile(t)) { openProfile(t); return }  // un perfil no suena: se eligen sus playlists
         searchJob?.cancel()
         val isLink = looksLikeLink(t)
         val label = when {
@@ -122,36 +157,74 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Id del elemento importado para abrirlo ("" = abrir la biblioteca). */
     val imported = MutableSharedFlow<String>(extraBufferCapacity = 1)
 
+    /** Enlace de Spotify: una playlist o un álbum se añaden; de un perfil se eligen sus playlists. */
     fun importSpotify(link: String) {
+        if (isSpotifyProfile(link)) { openProfile(link); return }
+        runImport("Leyendo Spotify…", { Py.importSpotify(link, it) }) { res, updated ->
+            val col = res.collections.first()
+            "«${col.name}» ${if (updated > 0) "actualizada" else "importada"}: ${col.tracks.size} canciones"
+        }
+    }
+
+    /** Añade a la biblioteca las playlists marcadas del perfil que se está viendo. */
+    fun importSelected() {
+        val page = _search.value.profile ?: return
+        val lists = page.playlists.filter { it.ref in selected.value }
+        if (lists.isEmpty()) return
+        runImport("Leyendo las playlists…", { Py.importSpotifyPlaylists(lists, it) }) { res, updated ->
+            val n = res.collections.size
+            selected.value = emptySet()
+            buildString {
+                append(if (n == 1) "«${res.collections[0].name}» añadida" else "$n playlists de ${page.name} añadidas")
+                if (updated > 0) append(if (n == 1) " (ya la tenías: actualizada)" else " ($updated ya las tenías: actualizadas)")
+                if (res.failed.isNotEmpty()) append(". No se pudieron leer: ${res.failed.joinToString()}")
+            }
+        }
+    }
+
+    private fun runImport(label: String, read: suspend (PyProgress) -> SpotifyImport, done: (SpotifyImport, Int) -> String) {
         if (_importing.value != null) { toast("Ya hay una importación en curso"); return }
-        val user = isSpotifyProfile(link)
-        _importing.value = if (user) "Leyendo el perfil de Spotify…" else "Leyendo Spotify…"
+        _importing.value = label
         imported.tryEmit("")  // a la biblioteca, donde se ve el progreso
         viewModelScope.launch {
             try {
-                val res = Py.importSpotify(link) { _, label -> _importing.value = "Importando $label" }
+                val res = read { _, name -> _importing.value = "Importando $name" }
                 val (_, updated) = library.importCollections(res.collections)
-                val prof = res.profile
-                val msg = if (prof == null) {
-                    val col = res.collections.first()
-                    "«${col.name}» ${if (updated > 0) "actualizada" else "importada"}: ${col.tracks.size} canciones"
-                } else buildString {
-                    val n = res.collections.size
-                    append("$n playlist${if (n == 1) "" else "s"} de ${prof.name} importadas")
-                    if (updated > 0) append(" ($updated actualizadas)")
-                    if (prof.total > prof.read) append(". Tiene ${prof.total}: Spotify solo deja leer las ${prof.read} primeras sin cuenta")
-                    if (res.failed.isNotEmpty()) append(". No se pudieron leer: ${res.failed.joinToString()}")
-                }
-                toast(msg)
-                // Una playlist se abre directamente; un perfil lleva a la biblioteca ("").
-                imported.tryEmit(if (prof != null) "" else
-                    library.playlists.value.firstOrNull { it.sourceUrl == res.collections.first().url }?.id ?: "")
+                toast(done(res, updated))
+                // Una sola playlist se abre directamente; varias se ven en la biblioteca ("").
+                imported.tryEmit(res.collections.singleOrNull()?.let { col -> library.playlists.value.firstOrNull { it.sourceUrl == col.url }?.id } ?: "")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 toast("No se pudo importar: ${messageOf(e, "Spotify respondió algo inesperado")}")
             } finally {
                 _importing.value = null
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ perfil de Spotify
+    /** Playlists marcadas en el perfil que se está viendo (por su `ref`). */
+    val selected = MutableStateFlow<Set<String>>(emptySet())
+
+    fun toggleSelected(ref: String) { selected.value = selected.value.let { if (ref in it) it - ref else it + ref } }
+
+    /** Se emite para llevar al buscador (el perfil se puede abrir desde otra pantalla o compartiéndolo). */
+    val showSearch = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** Enseña las playlists públicas de un perfil para elegir cuáles añadir. */
+    private fun openProfile(link: String) {
+        showSearch.tryEmit(Unit)
+        searchJob?.cancel()
+        selected.value = emptySet()
+        _search.value = SearchUi(loading = true, loadingText = "Buscando el perfil en Spotify…")
+        searchJob = viewModelScope.launch {
+            try {
+                _search.value = SearchUi(profile = Py.spotifyProfile(link))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _search.value = SearchUi(error = messageOf(e, "No se pudo leer ese perfil"))
             }
         }
     }
@@ -175,6 +248,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         player.enqueue(tracks, next)
         val what = if (tracks.size == 1) "«${tracks[0].title}»" else "${tracks.size} canciones"
         toast(if (next) "$what a continuación" else "$what en la cola")
+    }
+
+    // ------------------------------------------------------------------ sonido
+    fun toggleDj() {
+        val s = library.sound.value.let { it.copy(dj = !it.dj) }
+        library.setSound(s)
+        toast(if (s.dj) "Modo DJ: fundidos de ${s.crossfade} s, volumen nivelado y radio al acabarse la cola" else "Modo DJ desactivado")
     }
 
     // ------------------------------------------------------------------ versión de YouTube

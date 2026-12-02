@@ -22,6 +22,7 @@ import io.github.idaxdiosmiguez.beatshell.ui.isSpotifyProfile
 import io.github.idaxdiosmiguez.beatshell.ui.looksLikeLink
 import io.github.idaxdiosmiguez.beatshell.ui.sharedText
 import io.github.idaxdiosmiguez.beatshell.ui.spotifyLinkIn
+import io.github.idaxdiosmiguez.beatshell.ui.spotifyUser
 import io.github.idaxdiosmiguez.beatshell.ui.summary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -102,6 +103,7 @@ class LogicTest {
     @Test fun `errores de python en claro`() {
         assertEquals("Ese enlace no vale", Py.cleanMessage("RuntimeError: Ese enlace no vale\n  traza"))
         assertEquals("x", Py.cleanMessage("beatshell_android.BlockedError: x"))
+        assertEquals("Espera: un minuto", Py.cleanMessage("RateLimited: Espera: un minuto"))
         assertEquals("Error desconocido", Py.cleanMessage(null))
         assertTrue(Py.isType("ConnectionError: Sin conexión", "ConnectionError"))
         assertTrue(Py.isType("beatshell_android.BlockedError: x: y", "BlockedError"))
@@ -159,5 +161,12 @@ class LogicTest {
             assertEquals(3, c.lights.size)
             assertEquals(where, night && p != AppPalette.LIGHT, c.dark)
         }
+    }
+
+    @Test fun `nombre de usuario de spotify`() {
+        assertEquals("pepe.perez", spotifyUser(" @Pepe.Perez "))
+        assertEquals("31abcxyz", spotifyUser("31abcxyz"))
+        assertEquals("spotifyespaña", spotifyUser("spotifyespaña"))
+        for (bad in listOf("", " ", "a", "Pepe Pérez", "https://x.com", "a/b", "x?y", "spotify:user:a", "@")) assertNull(bad, spotifyUser(bad))
     }
 }

@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.idaxdiosmiguez.beatshell.core.BeatShellError
+import io.github.idaxdiosmiguez.beatshell.core.Library
 import io.github.idaxdiosmiguez.beatshell.core.Playlist
 import io.github.idaxdiosmiguez.beatshell.core.Track
 import io.github.idaxdiosmiguez.beatshell.core.fmtTime
@@ -106,6 +107,8 @@ sealed interface OverlaySpec {
     data class PickVersion(
         val track: Track, val currentVideo: String?, val load: suspend () -> List<Track>, val onPick: (Track) -> Unit,
     ) : OverlaySpec
+
+    data class Equalizer(val library: Library) : OverlaySpec
 }
 
 /** La hoja de cristal que esté abierta. Van dentro de la propia ventana para poder refractar lo de detrás. */
@@ -158,6 +161,7 @@ fun OverlayHost(state: OverlayState) {
                             is OverlaySpec.Confirm -> ConfirmContent(s, state::dismiss)
                             is OverlaySpec.PickPlaylist -> PickPlaylistContent(s, state::dismiss)
                             is OverlaySpec.PickVersion -> PickVersionContent(s, state::dismiss)
+                            is OverlaySpec.Equalizer -> EqualizerContent(s.library)
                         }
                     }
                 }
@@ -172,6 +176,7 @@ private fun titleOf(s: OverlaySpec) = when (s) {
     is OverlaySpec.Confirm -> s.title
     is OverlaySpec.PickPlaylist -> "Añadir a playlist"
     is OverlaySpec.PickVersion -> "Elegir versión"
+    is OverlaySpec.Equalizer -> "Ecualizador"
 }
 
 @Composable
@@ -234,7 +239,7 @@ private fun ColumnScope.MenuContent(s: OverlaySpec.Menu, dismiss: () -> Unit) {
 }
 
 @Composable
-private fun SheetTitle(title: String, hint: String? = null) {
+internal fun SheetTitle(title: String, hint: String? = null) {
     val c = LocalBs.current
     Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 8.dp)) {
         Text(title, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)

@@ -225,6 +225,8 @@ fun App(vm: MainViewModel, intents: MutableStateFlow<Intent?>) {
         }
     }
 
+    LaunchedEffect(Unit) { vm.showSearch.collect { tab = Tab.SEARCH; expanded = false } }
+
     // ------------------------------------------------------------------ permisos
     fun audioGranted() = ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED
     var hasAudio by remember { mutableStateOf(audioGranted()) }
@@ -341,9 +343,13 @@ fun App(vm: MainViewModel, intents: MutableStateFlow<Intent?>) {
                             },
                             onImportSpotify = {
                                 overlay.input("Importar de Spotify", clipboardLink(context), "Importar",
-                                    hint = "Enlace de una playlist, un álbum o un perfil. De un perfil se importan sus playlists públicas.",
-                                    placeholder = "https://open.spotify.com/…") {
-                                    if (isSpotifyLink(it)) vm.importSpotify(it) else vm.toast("Eso no es un enlace de Spotify")
+                                    hint = "Tu nombre de usuario de Spotify, o el enlace de un perfil, una playlist o un álbum. De un perfil eliges qué playlists añadir.",
+                                    placeholder = "Usuario o enlace") {
+                                    when {
+                                        isSpotifyLink(it) -> vm.importSpotify(it)
+                                        spotifyUser(it) != null -> vm.openSpotifyUser(it)
+                                        else -> vm.toast("Eso no es un usuario ni un enlace de Spotify")
+                                    }
                                 }
                             })
                         }
@@ -367,16 +373,20 @@ fun App(vm: MainViewModel, intents: MutableStateFlow<Intent?>) {
                     enter = slideInVertically(spring(dampingRatio = 0.9f, stiffness = 380f)) { it },
                     exit = slideOutVertically(tween(260)) { it },
                 ) {
-                    BackHandler { expanded = false }
-                    FullPlayer(ui, vm.player, onCollapse = { expanded = false }, onQueue = { expanded = false; tab = Tab.QUEUE }) {
+                    BackHandler(enabled = overlay.current == null) { expanded = false }  // con un menú encima, Atrás es del menú
+                    val sound by vm.library.sound.collectAsState()
+                    FullPlayer(ui, vm.player, sound, onCollapse = { expanded = false }, onQueue = { expanded = false; tab = Tab.QUEUE },
+                        onEqualizer = { overlay.show(OverlaySpec.Equalizer(vm.library)) }, onDj = vm::toggleDj) {
                         ui.current?.let { t -> overlay.menu(t.title, t.displayArtist, t.cover, actions = actions.common(t, queueing = false)) }
                     }
                 }
             }
             CompositionLocalProvider(LocalBackdrop provides everything) {
                 OverlayHost(overlay)
-                Toasts(snackbar, Modifier.align(Alignment.BottomCenter).imePadding()
-                    .padding(bottom = if (expanded || typing) 28.dp else with(density) { barsHeight.toDp() } + 10.dp))
+                // Con el reproductor abierto salen por arriba: abajo taparían sus botones.
+                if (expanded && ui.current != null) Toasts(snackbar, Modifier.align(Alignment.TopCenter).padding(top = top + 64.dp))
+                else Toasts(snackbar, Modifier.align(Alignment.BottomCenter).imePadding()
+                    .padding(bottom = if (typing) 28.dp else with(density) { barsHeight.toDp() } + 10.dp))
             }
         }
     }

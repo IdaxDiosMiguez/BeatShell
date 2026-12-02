@@ -80,6 +80,12 @@ class NetworkTest : AppOnScreen() {
         onMain { player.remove(0); player.release() }
     }
 
+    @Test fun radio_con_canciones_parecidas() = runBlocking {
+        val found = Py.radio("dQw4w9WgXcQ")
+        assertTrue("${found.size}", found.size > 8)
+        assertTrue(found.all { it.videoId != null && it.title.isNotBlank() })
+    }
+
     @Test fun streaming_de_youtube_y_busqueda_dentro() {
         lateinit var player: PlayerController
         onMain { player = PlayerController(appContext).apply { connect() } }

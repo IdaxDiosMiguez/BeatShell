@@ -44,9 +44,12 @@ Requisitos: Android 7.0 o superior en un teléfono de 64 bits (prácticamente to
 - **Enlaces**: pega un enlace en la barra (o *Pegar enlace*), o compártelo desde YouTube, Spotify o el
   navegador con **Compartir → BeatShell**. Admite vídeos y playlists de YouTube y canciones, álbumes
   y playlists de Spotify (cada canción de Spotify se busca en YouTube al reproducirla).
-- **Importar de Spotify**: *Biblioteca → Importar de Spotify* (o comparte el enlace con BeatShell).
-  Con el enlace de una playlist o un álbum se guarda en la biblioteca; con el de un **perfil**, todas sus
-  playlists públicas (las 10 primeras: Spotify no enseña más sin cuenta). Se ven como en Spotify: portada,
+- **Importar de Spotify**: con tu **nombre de usuario** (*Buscar → Usuario de Spotify*: salen tus
+  playlists públicas y marcas las que quieras añadir), o con un enlace en
+  *Biblioteca → Importar de Spotify* (o compartiéndolo con BeatShell). El nombre de usuario está en Spotify,
+  en *Ajustes → Cuenta*: no es el nombre que se ve en el perfil.
+  Con el enlace de una playlist o un álbum se guarda en la biblioteca; con el de un **perfil** también se
+  eligen sus playlists (las 10 primeras: Spotify no enseña más sin cuenta). Se ven como en Spotify: portada,
   nombre y autor, y la portada del álbum en cada canción. Importar otra vez actualiza en vez de duplicar.
   Desde Android 12, los enlaces que tocas en el navegador o en otras apps se abren en su app
   oficial o en el navegador; para que BeatShell aparezca en «Abrir con», actívalo en *Ajustes del
@@ -55,6 +58,10 @@ Requisitos: Android 7.0 o superior en un teléfono de 64 bits (prácticamente to
   Aleatorio y repetir (todo / una) están en el reproductor a pantalla completa.
 - **Reproductor**: toca la cápsula de abajo para abrirlo. Desliza la portada a los lados para cambiar de
   canción y hacia abajo para cerrarlo.
+- **Ecualizador**: botón de las ondas en el reproductor (o *Ajustes → Ecualizador*). Los 13 ajustes de
+  escritorio y diez bandas para mover a mano; se oye al momento.
+- **Modo DJ**: botón del disco en el reproductor (o *Ajustes → Modo DJ*). Funde el final de cada canción con
+  la siguiente (de 2 a 12 s), iguala el volumen entre canciones y, al acabarse la cola, añade parecidas.
 - **Versión equivocada**: las canciones de Spotify se buscan primero en el catálogo de YouTube Music, que
   tiene las grabaciones oficiales. Si alguna no es la que esperabas, *⋮ → Elegir otra versión…*.
 - **Menú de cada canción** (`⋮` o pulsación larga): reproducir a continuación, añadir a la cola,
@@ -130,6 +137,9 @@ release con el APK.
   `desktop/beatshell_desktop/style.py`). El cristal está en `ui/Glass.kt`, sobre
   [Backdrop](https://github.com/Kyant0/AndroidLiquidGlass); los menús y diálogos, en `ui/Overlay.kt`,
   van dentro de la propia ventana para poder refractar lo que tienen detrás.
+- **Ecualizador y modo DJ**: `playback/SoundProcessor.kt` filtra el audio dentro de ExoPlayer (no usa el
+  ecualizador de Android, que cambia según el fabricante) y `playback/DjMixer.kt` hace los fundidos con un
+  segundo reproductor que toca el final de la canción anterior, sincronizado con el principal.
 - **Paletas e icono**: los colores están en `ui/Theme.kt` y el icono, en `ui/AppPalette.kt`. El dibujo es una
   rejilla de texto en `tools/make_icons.py`, que genera los recursos (`python3 android/tools/make_icons.py`).
   Cada paleta es un `activity-alias` del manifiesto; el primero conserva el nombre de la actividad antigua

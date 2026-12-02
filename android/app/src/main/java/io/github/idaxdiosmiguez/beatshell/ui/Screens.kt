@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +30,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -42,20 +44,26 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HideImage
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material.icons.rounded.RemoveDone
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Settings
@@ -80,6 +88,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -106,6 +115,8 @@ import io.github.idaxdiosmiguez.beatshell.core.Collection
 import io.github.idaxdiosmiguez.beatshell.core.KIND_ALBUM
 import io.github.idaxdiosmiguez.beatshell.core.Playlist
 import io.github.idaxdiosmiguez.beatshell.core.Py
+import io.github.idaxdiosmiguez.beatshell.core.SoundSettings
+import io.github.idaxdiosmiguez.beatshell.core.SpotifyUserPage
 import io.github.idaxdiosmiguez.beatshell.core.Track
 import io.github.idaxdiosmiguez.beatshell.download.DownloadJob
 import io.github.idaxdiosmiguez.beatshell.download.DownloadState
@@ -182,12 +193,20 @@ fun SearchScreen(vm: MainViewModel, actions: TrackActions, ui: PlayerUi) {
         if (state.loading) { keyboard?.hide(); focus.clearFocus() }
     }
     // Atrás desde los resultados vuelve al principio en vez de cerrar la app.
-    BackHandler(enabled = state.results != null || state.error != null || state.loading) { vm.clearSearch() }
+    BackHandler(enabled = state.results != null || state.profile != null || state.error != null || state.loading) { vm.clearSearch() }
 
     val col = state.results
-    GlassScreen(chrome = { SearchField(vm, state.loading) }) {
-        val pad = screenPadding(74.dp)
+    var typing by remember { mutableStateOf(false) }
+    // El selector se ve al empezar y mientras se escribe; con resultados en pantalla, deja sitio.
+    val modes = typing || (col == null && state.profile == null && state.error == null && !state.loading)
+    GlassScreen(chrome = {
+        SearchField(vm, state.loading, modes) { typing = it }
+        if (state.profile != null) AddSelectedButton(vm)
+    }) {
+        val pad = screenPadding(if (modes) 126.dp else 74.dp)
+        val profile = state.profile
         when {
+            profile != null -> ProfileView(vm, profile, pad)
             state.error != null && (col == null || col.tracks.isEmpty()) ->
                 Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
                     EmptyText(state.error ?: "", Icons.Rounded.SearchOff)
@@ -197,7 +216,7 @@ fun SearchScreen(vm: MainViewModel, actions: TrackActions, ui: PlayerUi) {
                 Spacer(Modifier.height(18.dp))
                 Text(state.loadingText, color = c.muted, fontSize = 15.sp, textAlign = TextAlign.Center, maxLines = 2, modifier = Modifier.padding(horizontal = 40.dp))
             }
-            col == null -> SearchWelcome(pad) {
+            col == null -> SearchWelcome(pad, vm.userMode.collectAsState().value) {
                 val clip = clipboardText(context)
                 if (clip.isBlank()) vm.toast("El portapapeles está vacío") else vm.submit(clip)
             }
@@ -207,28 +226,31 @@ fun SearchScreen(vm: MainViewModel, actions: TrackActions, ui: PlayerUi) {
 }
 
 @Composable
-private fun BoxScope.SearchField(vm: MainViewModel, loading: Boolean) {
+private fun BoxScope.SearchField(vm: MainViewModel, loading: Boolean, modes: Boolean, onFocus: (Boolean) -> Unit) {
     val c = LocalBs.current
     val query by vm.query.collectAsState()
+    val userMode by vm.userMode.collectAsState()
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val style = TextStyle(color = c.text, fontSize = 16.sp)
+    val placeholder = if (userMode) "Tu usuario de Spotify" else "Busca o pega un enlace"
+    Column(Modifier.align(Alignment.TopCenter).padding(top = LocalScreenPadding.current.calculateTopPadding() + 8.dp)
+        .padding(horizontal = 16.dp).widthIn(max = 640.dp)) {
     BasicTextField(
         value = query, onValueChange = { vm.query.value = it },
         singleLine = true, textStyle = style, cursorBrush = SolidColor(c.accent),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); focus.clearFocus(); vm.submit(query) }),
-        modifier = Modifier.align(Alignment.TopCenter).padding(top = LocalScreenPadding.current.calculateTopPadding() + 8.dp)
-            .padding(horizontal = 16.dp).widthIn(max = 640.dp).fillMaxWidth()
-            .semantics { contentDescription = "Buscar o pegar un enlace" },
+        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); focus.clearFocus(); vm.submitQuery() }),
+        modifier = Modifier.fillMaxWidth().onFocusChanged { onFocus(it.isFocused) }
+            .semantics { contentDescription = if (userMode) "Usuario de Spotify" else "Buscar o pegar un enlace" },
     ) { field ->
         Row(Modifier.fillMaxWidth().height(54.dp).glass(RoundedCornerShape(50), GlassLevel.Bar).padding(start = 18.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (loading) CircularProgressIndicator(Modifier.size(22.dp), color = c.accent, strokeWidth = 2.5.dp)
-            else Icon(Icons.Rounded.Search, null, tint = c.muted, modifier = Modifier.size(22.dp))
+            else Icon(if (userMode) Icons.Rounded.Person else Icons.Rounded.Search, null, tint = c.muted, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(12.dp))
             Box(Modifier.weight(1f)) {
-                if (query.isEmpty()) Text("Busca o pega un enlace", color = c.faint, fontSize = 16.sp, maxLines = 1)
+                if (query.isEmpty()) Text(placeholder, color = c.faint, fontSize = 16.sp, maxLines = 1)
                 field()
             }
             if (query.isNotEmpty()) {
@@ -236,10 +258,33 @@ private fun BoxScope.SearchField(vm: MainViewModel, loading: Boolean) {
             }
         }
     }
+    AnimatedVisibility(modes) {
+        Row(Modifier.padding(top = 8.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SearchMode("Canciones", Icons.Rounded.MusicNote, !userMode) { vm.userMode.value = false }
+            SearchMode("Usuario de Spotify", Icons.Rounded.Person, userMode) { vm.userMode.value = true }
+        }
+    }
+    }
 }
 
 @Composable
-private fun SearchWelcome(pad: PaddingValues, onPaste: () -> Unit) {
+private fun SearchMode(label: String, icon: ImageVector, on: Boolean, onClick: () -> Unit) {
+    val c = LocalBs.current
+    val shape = RoundedCornerShape(50)
+    val fg = if (on) c.accentText else c.text
+    Row(
+        Modifier.height(44.dp).then(if (on) Modifier.clip(shape).background(c.accent) else Modifier.glass(shape, GlassLevel.Button))
+            .selectable(on, role = Role.RadioButton, onClick = onClick).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(7.dp))
+        Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun SearchWelcome(pad: PaddingValues, userMode: Boolean, onPaste: () -> Unit) {
     val c = LocalBs.current
     Column(
         Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(32.dp),
@@ -248,12 +293,84 @@ private fun SearchWelcome(pad: PaddingValues, onPaste: () -> Unit) {
     ) {
         LogoMark(Modifier.size(84.dp).clip(RoundedCornerShape(24.dp)))
         Spacer(Modifier.height(22.dp))
-        Text("Busca lo que quieras escuchar", fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, lineHeight = 28.sp, color = c.text, textAlign = TextAlign.Center)
+        Text(if (userMode) "Trae tus playlists de Spotify" else "Busca lo que quieras escuchar", fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, lineHeight = 28.sp, color = c.text, textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
-        Text("O pega un enlace de YouTube o Spotify: canciones, álbumes, playlists y perfiles. También puedes compartirlo con BeatShell desde otra app.",
+        Text(if (userMode) "Escribe tu nombre de usuario y eliges cuáles de tus playlists públicas añadir. Está en Spotify, en Ajustes → Cuenta; no es el nombre que se ve en el perfil."
+            else "O pega un enlace de YouTube o Spotify: canciones, álbumes, playlists y perfiles. También puedes compartirlo con BeatShell desde otra app.",
             color = c.muted, fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 420.dp))
         Spacer(Modifier.height(24.dp))
         PillButton("Pegar enlace", primary = true, icon = Icons.Rounded.Link, onClick = onPaste)
+    }
+}
+
+/** Las playlists públicas de un usuario de Spotify, para marcar las que se quieran añadir. */
+@Composable
+private fun ProfileView(vm: MainViewModel, page: SpotifyUserPage, pad: PaddingValues) {
+    val c = LocalBs.current
+    val selected by vm.selected.collectAsState()
+    val saved by vm.library.playlists.collectAsState()
+    val mine = remember(saved) { saved.mapNotNull { it.sourceUrl }.toSet() }
+    val dir = LocalLayoutDirection.current
+    LazyColumn(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
+        contentPadding = PaddingValues(pad.calculateLeftPadding(dir), pad.calculateTopPadding(), pad.calculateRightPadding(dir), pad.calculateBottomPadding() + 68.dp)) {
+        item(key = "header") {
+            Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Cover(page.thumb, Modifier.size(72.dp), radius = 36.dp)
+                    Spacer(Modifier.width(16.dp))
+                    Column {
+                        Text(page.name, fontSize = 24.sp, lineHeight = 29.sp, fontWeight = FontWeight.ExtraBold, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text("Elige las playlists que quieras añadir", color = c.muted, fontSize = 14.sp)
+                    }
+                }
+                if (page.total > page.playlists.size) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("Tiene ${page.total}, pero Spotify solo enseña las ${page.playlists.size} primeras. Para añadir otra, pega su enlace.",
+                        color = c.muted, fontSize = 13.sp, lineHeight = 18.sp)
+                }
+                Spacer(Modifier.height(12.dp))
+                val all = selected.size == page.playlists.size
+                PillButton(if (all) "Quitar todas" else "Elegir todas", icon = if (all) Icons.Rounded.RemoveDone else Icons.Rounded.DoneAll) {
+                    vm.selected.value = if (all) emptySet() else page.playlists.map { it.ref }.toSet()
+                }
+            }
+        }
+        items(page.playlists, key = { it.ref }) { p ->
+            val on = p.ref in selected
+            val shape = RoundedCornerShape(22.dp)
+            Row(
+                Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 8.dp).then(if (on) Modifier.frost(shape) else Modifier.clip(shape))
+                    .toggleable(on, role = Role.Checkbox) { vm.toggleSelected(p.ref) }.padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Cover(p.cover, Modifier.size(58.dp), radius = 15.dp)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(p.name, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (p.url in mine) Text("Ya está en tu biblioteca", color = c.muted, fontSize = 13.sp)
+                }
+                Spacer(Modifier.width(12.dp))
+                Box(Modifier.size(28.dp).clip(CircleShape).background(if (on) c.accent else androidx.compose.ui.graphics.Color.Transparent)
+                    .border(2.dp, if (on) c.accent else c.faint, CircleShape), contentAlignment = Alignment.Center) {
+                    if (on) Icon(Icons.Rounded.Check, null, tint = c.accentText, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+/** Botón flotante con cuántas playlists se van a añadir. */
+@Composable
+private fun BoxScope.AddSelectedButton(vm: MainViewModel) {
+    val c = LocalBs.current
+    val n = vm.selected.collectAsState().value.size
+    AnimatedVisibility(n > 0, Modifier.align(Alignment.BottomCenter).padding(bottom = LocalScreenPadding.current.calculateBottomPadding())) {
+        Row(Modifier.padding(6.dp).height(54.dp).pressable(vm::importSelected, shape = RoundedCornerShape(50), tint = c.accent).padding(horizontal = 26.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.LibraryAdd, null, tint = c.accentText, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(9.dp))
+            Text(if (n == 1) "Añadir 1 playlist" else "Añadir $n playlists", color = c.accentText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        }
     }
 }
 
@@ -389,7 +506,7 @@ fun LibraryHome(
                             LinearProgressIndicator(Modifier.fillMaxWidth(), color = c.accent, trackColor = c.frost)
                         }
                     } else {
-                        NavRow(Icons.Rounded.Link, "Importar de Spotify", "Pega el enlace de una playlist o de un perfil", onImportSpotify)
+                        NavRow(Icons.Rounded.Link, "Importar de Spotify", "Con tu usuario, o el enlace de una playlist", onImportSpotify)
                     }
                     NavRow(Icons.Rounded.MusicNote, "Música del teléfono", "Canciones guardadas en este dispositivo") { open(LibPage.Local) }
                     val active = jobs.count { it.state == DownloadState.RUNNING || it.state == DownloadState.QUEUED }
@@ -644,6 +761,30 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenPadding(56.dp)), horizontalAlignment = Alignment.CenterHorizontally) {
             PageHeader("Ajustes")
             SettingsGroup("Sonido") {
+                val sound by vm.library.sound.collectAsState()
+                val overlay = LocalOverlay.current
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).clickable(role = Role.Button) { overlay.show(OverlaySpec.Equalizer(vm.library)) }
+                    .heightIn(min = 56.dp).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Ecualizador", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = c.text)
+                        Text(if (sound.preset == io.github.idaxdiosmiguez.beatshell.core.Eq.FLAT) "Sin cambios en el sonido" else sound.preset, color = c.muted, fontSize = 13.sp)
+                    }
+                    Icon(Icons.Rounded.GraphicEq, null, tint = if (sound.eqOn) c.accent else c.muted)
+                }
+                SwitchRow("Modo DJ", "Funde el final de cada canción con la siguiente, iguala el volumen entre canciones y, " +
+                    "cuando se acaba la cola, añade otras parecidas.", sound.dj) { vm.library.setSound(sound.copy(dj = it)) }
+                AnimatedVisibility(sound.dj) {
+                    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Fundido de ${sound.crossfade} s", color = c.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        val range = SoundSettings.CROSSFADE_RANGE
+                        IconButton({ vm.library.setSound(sound.copy(crossfade = sound.crossfade - 1)) }, enabled = sound.crossfade > range.first) {
+                            Icon(Icons.Rounded.Remove, "Fundido más corto", tint = if (sound.crossfade > range.first) c.text else c.faint.copy(alpha = 0.4f))
+                        }
+                        IconButton({ vm.library.setSound(sound.copy(crossfade = sound.crossfade + 1)) }, enabled = sound.crossfade < range.last) {
+                            Icon(Icons.Rounded.Add, "Fundido más largo", tint = if (sound.crossfade < range.last) c.text else c.faint.copy(alpha = 0.4f))
+                        }
+                    }
+                }
                 SwitchRow("Arranque instantáneo", "La canción que eliges empieza al momento, aunque gasta más datos. Sin esto tarda unos 5 s, " +
                     "pero siempre suena en calidad alta. Las siguientes de la cola siempre van en calidad alta.", fast) { fast = it; vm.library.fastStart = it }
             }

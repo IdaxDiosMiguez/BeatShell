@@ -10,6 +10,7 @@ import androidx.test.rule.GrantPermissionRule
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.idaxdiosmiguez.beatshell.core.LOCAL
 import io.github.idaxdiosmiguez.beatshell.core.Library
+import io.github.idaxdiosmiguez.beatshell.core.SoundSettings
 import io.github.idaxdiosmiguez.beatshell.core.Track
 import io.github.idaxdiosmiguez.beatshell.download.Downloads
 import io.github.idaxdiosmiguez.beatshell.ui.AppActivity
@@ -61,6 +62,7 @@ fun cleanLibrary() {
     lib.playlists.value.forEach { lib.delete(it.id) }
     lib.setReduceGlass(false)
     lib.fastStart = true
+    lib.setSound(SoundSettings())
     lib.setPalette(AppPalette.DEFAULT.id)
     AppPalette.apply(appContext, AppPalette.DEFAULT)
     Downloads.jobs.value.forEach { Downloads.cancel(it.id) }
