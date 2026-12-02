@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from . import icons
+from .look import LOOK
 from .widgets import _thumb_track, covers, paint_cover, scaled
 
 if TYPE_CHECKING:
@@ -57,7 +58,7 @@ class _Row(QAbstractButton):
         on = self.isChecked()
         p.setPen(QPen(QColor(t.accent) if self.hasFocus() else t.hairline(), 1))
         p.setBrush(t.frost(1.7 if on or self.underMouse() else 0.9))
-        p.drawRoundedRect(r, 22, 22)
+        p.drawRoundedRect(r, LOOK.card_r, LOOK.card_r)
         s = r.height() - 22
         pic = QRectF(r.left() + 12, r.top() + 11, s, s)
         if self.image or not self.round_:
@@ -123,7 +124,7 @@ class ProfilePage(QWidget):
         self.add.hide()
         body = QWidget(objectName="settingsBody")
         lay = QVBoxLayout(body)
-        lay.setContentsMargins(8, 82, 26, 180)
+        lay.setContentsMargins(8, LOOK.top + LOOK.top_h + 22, 26, 180)
         lay.setSpacing(4)
         old = self.scroll.takeWidget()
         self.scroll.setWidget(body)

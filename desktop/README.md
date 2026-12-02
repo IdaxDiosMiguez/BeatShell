@@ -8,9 +8,12 @@ Un ejecutable para **macOS, Windows y Linux**, sin instalar Python.
 - Doble clic para escuchar. Clic derecho para encolar, añadir a una playlist o descargar.
 - Tu biblioteca a la izquierda, como en Spotify: cada playlist con su portada (o un mosaico con las
   de sus canciones), su nombre y «Playlist · autor»; al abrirla, portada grande y la de cada canción.
-- **Cristal**: la misma estética que la app de Android. Barra lateral, buscador y reproductor son
-  paneles de cristal que flotan sobre la lista, con fondo de luces del color de tu paleta. Funciona
-  igual en macOS, Windows y Linux; en macOS, además, la ventana no tiene barra de título.
+- **Cristal**: la misma estética que la app de Android. Buscador y reproductor son paneles de cristal que
+  flotan sobre la lista, con fondo de luces del color de tu paleta.
+- **De casa en cada sistema**: los colores y el cristal son los mismos, y la forma se adapta. En macOS no hay
+  barra de título: los botones de la ventana van en la barra lateral, los comandos están en la barra de menús y
+  los atajos salen con ⌘. En Windows 11 las esquinas son más rectas, lo elegido lleva su marca lateral y los
+  diálogos ponen «Aceptar» primero. En Linux, los radios de GNOME y KDE.
 - **Sonando** (pulsa la portada de abajo): portada grande, de qué playlist o álbum viene (púlsalo
   para ir), espectro en vivo y los colores de la portada en toda la ventana.
 - **Ecualizador en directo** (botón del ecualizador o `Ctrl/⌘ E`):
@@ -20,8 +23,9 @@ Un ejecutable para **macOS, Windows y Linux**, sin instalar Python.
   o un perfil, o **escribe tu nombre** tal y como sale en tu perfil. BeatShell te enseña los perfiles
   que encajan con su foto y sus playlists, eliges el tuyo y marcas las playlists que quieras añadir.
   Spotify no deja buscar personas sin iniciar sesión, así que se prueban las formas habituales de ese
-  nombre como usuario; si tu cuenta tiene un código aleatorio, pega el enlace de tu perfil
-  (*Perfil → ··· → Compartir → Copiar enlace*).
+  nombre como usuario; si tu cuenta tiene un código aleatorio, *Buscar en Spotify* abre
+  Spotify con tu nombre ya escrito: entra en tu perfil, *⋯ → Compartir → Copiar enlace* y vuelve. BeatShell lo
+  abre solo y lo recuerda en tu equipo: desde entonces sales al escribir tu nombre.
 - **Paletas**: Game Boy, Neón, Sunset, Ice, Mono y BeatShell, cada una en claro, oscuro o automático
   (y Claro, que siempre lo es). Cambian toda la ventana y el icono, en vivo, desde **Ajustes**.
 - **Tres formas de gastar menos**: modo gaming, segundo plano y bajo consumo con la ventana abierta.
@@ -125,6 +129,7 @@ beatshell_desktop/
   app.py       ventana principal: barra lateral, buscador, páginas, reproductor
   home.py      «Sonando»: portada, espectro y ecualizador
   spotify_page.py  perfiles de Spotify: elegir el tuyo y sus playlists
+  look.py      la forma de la interfaz en cada sistema
   glass.py     el cristal: desenfoque, refracción, menús, hojas y avisos
   system.py    lo propio de cada sistema: barra de título y prioridad del proceso
   logo.py      el logo en pixel art y sus colores por paleta
@@ -141,7 +146,8 @@ tests/         pruebas de la ventana (sin pantalla ni red)
 packaging/     icono, especificación de PyInstaller, script de build y prueba de humo
 ```
 
-Variables útiles: `BEATSHELL_THEME=ice` (o `ice:light`, `gameboy:dark`…) fuerza una paleta; `BEATSHELL_HOME=/ruta` usa otra
+Variables útiles: `BEATSHELL_THEME=ice` (o `ice:light`, `gameboy:dark`…) fuerza una paleta; `BEATSHELL_LOOK=mac|win|linux` enseña la
+forma de otro sistema; `BEATSHELL_HOME=/ruta` usa otra
 carpeta de datos (pruebas).
 
 Pruebas (desde la raíz del repositorio):

@@ -425,6 +425,35 @@ class Window(unittest.TestCase):
         self.assertEqual(find.call_args.args, ("lolamar_", {"x7k2p9q4": "lolamar_"}))
 
 
+class Looks(unittest.TestCase):
+    """La forma de cada sistema (en las pruebas se ve la del sistema en que corren)."""
+
+    def test_every_system_has_its_own(self):
+        from beatshell_desktop import look
+
+        self.assertTrue(look.LOOKS["mac"].full_side)  # los botones de la ventana, en la barra lateral
+        self.assertEqual([k for k, v in look.LOOKS.items() if v.ok_first], ["win"])
+        for system, key in (("darwin", "mac"), ("win32", "win"), ("linux", "linux")):
+            with mock.patch.object(look.sys, "platform", system), mock.patch.dict(os.environ, {"BEATSHELL_LOOK": ""}):
+                self.assertEqual(look.detect().key, key)
+        with mock.patch.dict(os.environ, {"BEATSHELL_LOOK": "win"}):
+            self.assertEqual(look.detect().key, "win")
+
+    def test_shortcuts_are_written_like_the_system_does(self):
+        from beatshell_desktop import look
+
+        with mock.patch.object(look, "LOOK", look.LOOKS["mac"]):
+            self.assertEqual(look.keys("Aleatorio (Ctrl+S)"), "Aleatorio (⌘S)")
+        with mock.patch.object(look, "LOOK", look.LOOKS["win"]):
+            self.assertEqual(look.keys("Aleatorio (Ctrl+S)"), "Aleatorio (Ctrl+S)")
+
+    def test_mac_window_buttons_line_up_with_the_search_box(self):
+        from beatshell_desktop import look
+
+        mac = look.LOOKS["mac"]
+        self.assertEqual(mac.top + mac.top_h / 2, 26)  # el centro de los botones con la barra unificada
+
+
 class Downloads(unittest.TestCase):
     def test_hold_keeps_the_queue_waiting(self):
         from BeatShell.services import DONE, Downloader

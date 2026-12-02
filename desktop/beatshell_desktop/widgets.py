@@ -45,6 +45,7 @@ from BeatShell import art
 from BeatShell.models import Track, fmt_time
 
 from . import icons, workers
+from .look import LOOK
 from .style import Theme
 
 ROW_H = 62
@@ -273,7 +274,7 @@ class CollectionDelegate(QStyledItemDelegate):
         if selected or opt.state & QStyle.StateFlag.State_MouseOver:
             p.setPen(QPen(th.hairline(), 1) if selected else Qt.PenStyle.NoPen)
             p.setBrush(th.frost(1.5 if selected else 0.9))
-            p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 16, 16)
+            p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), LOOK.row_r, LOOK.row_r)
         sources, seed, tile, round_ = index.data(ROLE_ART) or ([], "", "list", False)
         cs = 46.0
         cover = QRectF(r.left() + 7, r.top() + (r.height() - cs) / 2, cs, cs)
@@ -389,7 +390,7 @@ class TrackDelegate(QStyledItemDelegate):
         if selected or hover or playing:
             p.setPen(QPen(th.hairline(), 1) if selected or playing else Qt.PenStyle.NoPen)
             p.setBrush(th.frost(1.7 if selected else 1.0))
-            p.drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), 19, 19)
+            p.drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), LOOK.row_r + 2, LOOK.row_r + 2)
 
         base = QFont(opt.font)
         small = scaled(base, 0.92)
@@ -957,14 +958,14 @@ class NavButton(QAbstractButton):
         self.t, self._icon = theme, icon_name
         self.setText(text)
         self.setCheckable(True)
-        self.setFixedHeight(42)
+        self.setFixedHeight(LOOK.nav_h)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # solo con el teclado: al pulsar no roba el foco
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def sizeHint(self) -> QSize:  # noqa: N802
-        return QSize(160, 42)
+        return QSize(160, LOOK.nav_h)
 
     def paintEvent(self, _e) -> None:  # noqa: ANN001, N802
         t, on = self.t, self.isChecked()
@@ -974,8 +975,12 @@ class NavButton(QAbstractButton):
         if on or self.underMouse() or self.hasFocus():
             p.setPen(QPen(t.hairline(), 1) if on else Qt.PenStyle.NoPen)
             p.setBrush(t.frost(1.8 if on else 0.9))
-            p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+            p.drawRoundedRect(r, LOOK.nav_r, LOOK.nav_r)
         color = t.accent if on else t.text
+        if on and LOOK.nav_mark:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(t.accent))
+            p.drawRoundedRect(QRectF(1, self.height() / 2 - 9, 3, 18), 1.5, 1.5)
         p.drawPixmap(QPointF(15, (self.height() - 20) / 2), icons.pixmap(self._icon, color, 20))
         f = scaled(self.font(), 1.06)
         f.setWeight(QFont.Weight.DemiBold)
@@ -1011,7 +1016,7 @@ class Chip(QAbstractButton):
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         p.setPen(QPen(QColor(t.accent) if on or self.hasFocus() else t.hairline(), 1))
         p.setBrush(QColor(t.accent) if on else t.frost(1.8 if self.underMouse() else 1.0))
-        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        p.drawRoundedRect(r, LOOK.control(r.height()), LOOK.control(r.height()))
         color = t.accent_text if on else t.text
         x = 15.0
         if self._icon:
@@ -1093,7 +1098,7 @@ class Toast(QLabel):
         p = QPainter(self)
         p.setOpacity(self._k)
         r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        paint_surface(p, r, min(24, r.height() / 2), self.t, self.fx, self._behind, strong=True,
+        paint_surface(p, r, min(LOOK.control(48), r.height() / 2), self.t, self.fx, self._behind, strong=True,
                       tint=QColor(self.t.error) if self._error else None, shadow=False)
         p.setFont(self._font())
         p.setPen(QColor(self.t.text if not self._error else ("#2a0610" if self.t.dark else "#ffffff")))
@@ -1155,7 +1160,7 @@ class DownloadDelegate(QStyledItemDelegate):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(QPen(th.hairline(), 1))
         p.setBrush(th.frost(1.5 if opt.state & QStyle.StateFlag.State_MouseOver else 1.0))
-        p.drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), 20, 20)
+        p.drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), LOOK.card_r, LOOK.card_r)
         t = job.track
         paint_cover(p, QRectF(r.left() + 10, r.top() + (r.height() - 48) / 2, 48, 48), [t], 12, f"{t.artist}|{t.title}")
         failed = job.status == "error"
@@ -1277,10 +1282,10 @@ class PaletteCard(QAbstractButton):
             c = QColor(t.accent)
             c.setAlphaF(0.17)
             p.setBrush(c)
-            p.drawRoundedRect(r, 22, 22)
+            p.drawRoundedRect(r, LOOK.card_r, LOOK.card_r)
         elif self.underMouse() or self.hasFocus():
             p.setBrush(t.frost())
-            p.drawRoundedRect(r, 22, 22)
+            p.drawRoundedRect(r, LOOK.card_r, LOOK.card_r)
         tile = QRectF((self.width() - 62) / 2, 10, 62, 62)
         logo.paint(p, tile, self.key, 17)
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -1390,7 +1395,7 @@ class Toggle(QAbstractButton):
             p.setBrush(t.frost(1.7))
         else:
             p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        p.drawRoundedRect(r, LOOK.control(r.height()), LOOK.control(r.height()))
         color = t.accent if self._on else t.text
         p.setOpacity(1.0 if self._on or self.underMouse() else 0.82)
         p.drawPixmap(QPointF((self.width() - self._isz) / 2, (self.height() - self._isz) / 2),
@@ -1418,5 +1423,5 @@ class Capsule(QWidget):
         r = QRectF(self.rect())
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(self.t.frost(1.1))
-        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
-        _rim(p, r, r.height() / 2, self.t)
+        p.drawRoundedRect(r, LOOK.control(r.height()), LOOK.control(r.height()))
+        _rim(p, r, LOOK.control(r.height()), self.t)

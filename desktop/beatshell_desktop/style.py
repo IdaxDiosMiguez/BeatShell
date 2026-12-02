@@ -9,6 +9,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QGuiApplication, QPalette
 
 
+from .look import LOOK
+
 @dataclass
 class Theme:
     dark: bool
@@ -177,7 +179,7 @@ def qss(t: Theme) -> str:
     """Casi todo el dibujo (fondo, cristal, listas) lo hacen los widgets; aquí, lo demás.
 
     Las superficies son translúcidas: lo que se ve detrás es siempre el fondo ambiental."""
-    arrow = _arrow(t.muted)
+    arrow, k = _arrow(t.muted), LOOK
     frost, frost2, line = rgba(t.frost()), rgba(t.frost(1.9 if t.dark else 1.35)), rgba(t.hairline())
     menu = t.solid
     menu_sel = _mix(t.solid, t.text, 0.09)
@@ -200,13 +202,13 @@ QListWidget#collections {{ background: transparent; border: none; }}
 #heroKind {{ font-size: 13px; font-weight: 700; color: {t.accent}; }}
 
 QLineEdit {{ selection-background-color: {t.accent}; selection-color: {t.accent_text}; }}
-QLineEdit#search {{ background: transparent; border: none; font-size: 15px; }}
-QLineEdit#filter {{ background: {frost}; border: 1px solid {line}; border-radius: 20px;
+QLineEdit#search {{ background: transparent; border: none; font-size: {14 if k.key == "mac" else 15}px; }}
+QLineEdit#filter {{ background: {frost}; border: 1px solid {line}; border-radius: {k.control(40):.0f}px;
                     padding: 0 14px; min-height: 40px; max-height: 40px; }}
 QLineEdit#filter:focus {{ border-color: {t.accent}; }}
 
 /* ---------- botones ---------- */
-QPushButton {{ border: 1px solid {line}; border-radius: 21px; padding: 0 20px; min-height: 40px; max-height: 40px;
+QPushButton {{ border: 1px solid {line}; border-radius: {k.control(42):.0f}px; padding: 0 20px; min-height: 40px; max-height: 40px;
                font-weight: 600; font-size: 14px; background: {frost}; color: {t.text}; }}
 QPushButton:hover {{ background: {frost2}; }}
 QPushButton:pressed {{ background: {frost}; }}
@@ -215,7 +217,7 @@ QPushButton:focus {{ border-color: {t.accent}; }}
 QPushButton#primary {{ background: {t.accent}; color: {t.accent_text}; border-color: {t.accent}; }}
 QPushButton#primary:hover {{ background: {_mix(t.accent, t.text, 0.14)}; }}
 QPushButton#danger {{ background: {t.error}; color: {'#2a0610' if t.dark else '#ffffff'}; border-color: {t.error}; }}
-QToolButton {{ border: none; background: transparent; border-radius: 18px; padding: 8px; }}
+QToolButton {{ border: none; background: transparent; border-radius: {k.control(36):.0f}px; padding: 8px; }}
 QToolButton:hover {{ background: {frost2}; }}
 QToolButton:focus {{ background: {frost}; }}
 QToolButton::menu-indicator {{ image: none; width: 0; }}
@@ -236,8 +238,8 @@ QScrollBar:horizontal {{ height: 0; }}
 #time {{ color: {t.muted}; font-size: 11px; }}
 
 /* ---------- menús ---------- */
-QMenu {{ background: transparent; border: none; padding: 8px; }}
-QMenu::item {{ padding: 9px 26px 9px 14px; border-radius: 10px; font-size: 13px; }}
+QMenu {{ background: transparent; border: none; padding: 7px; }}
+QMenu::item {{ padding: {7 if k.key == "mac" else 9}px 26px {7 if k.key == "mac" else 9}px 14px; border-radius: {k.menu_r - 6:.0f}px; font-size: 13px; }}
 QMenu::item:selected {{ background: {frost2}; }}
 QMenu::item:disabled {{ color: {t.faint}; }}
 QMenu::separator {{ height: 1px; background: {line}; margin: 5px 10px; }}
@@ -247,17 +249,17 @@ QMenu#tray {{ background: {menu}; }}
 /* ---------- ajustes ---------- */
 QScrollArea, #settingsBody {{ background: transparent; border: none; }}
 #setSection {{ font-size: 15px; font-weight: 700; color: {t.muted}; padding: 20px 0 2px 16px; }}
-#setCard {{ background: {frost}; border: 1px solid {line}; border-radius: 24px; }}
+#setCard {{ background: {frost}; border: 1px solid {line}; border-radius: {k.card_r:.0f}px; }}
 #setLabel {{ font-weight: 600; font-size: 14px; }}
 #setHint {{ color: {t.muted}; font-size: 12px; }}
 #setRowSep {{ background: {line}; max-height: 1px; min-height: 1px; border: none; }}
 QComboBox, QSpinBox, QLineEdit#setField {{
-    background: {frost}; border: 1px solid {line}; border-radius: 14px; padding: 7px 14px; min-height: 18px; }}
+    background: {frost}; border: 1px solid {line}; border-radius: {k.field_r:.0f}px; padding: 7px 14px; min-height: 18px; }}
 QComboBox:hover, QSpinBox:hover, QLineEdit#setField:hover {{ background: {frost2}; }}
 QComboBox:focus, QSpinBox:focus, QLineEdit#setField:focus {{ border-color: {t.accent}; }}
 QComboBox::drop-down {{ border: none; width: 26px; }}
 QComboBox::down-arrow {{ image: url("{arrow}"); width: 12px; height: 12px; margin-right: 10px; }}
-QComboBox QAbstractItemView {{ background: {menu}; border: 1px solid {t.border}; border-radius: 12px;
+QComboBox QAbstractItemView {{ background: {menu}; border: 1px solid {t.border}; border-radius: {k.field_r:.0f}px;
     padding: 5px; outline: none; selection-background-color: {menu_sel}; selection-color: {t.text}; }}
 QComboBox QAbstractItemView::item {{ min-height: 30px; padding: 0 8px; }}
 QSpinBox::up-button, QSpinBox::down-button {{ width: 0; border: none; }}
@@ -269,7 +271,7 @@ QSpinBox::up-button, QSpinBox::down-button {{ width: 0; border: none; }}
 /* ---------- hojas ---------- */
 #sheetTitle {{ font-size: 20px; font-weight: 800; }}
 #sheetText {{ color: {t.muted}; font-size: 14px; }}
-QLineEdit#sheetField {{ background: {frost}; border: 1px solid {line}; border-radius: 16px; padding: 0 16px;
+QLineEdit#sheetField {{ background: {frost}; border: 1px solid {line}; border-radius: {k.field_r + 3:.0f}px; padding: 0 16px;
                         min-height: 44px; font-size: 15px; }}
 QLineEdit#sheetField:focus {{ border-color: {t.accent}; }}
 """

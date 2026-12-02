@@ -8,9 +8,14 @@ import shutil
 import sys
 from pathlib import Path
 
+from typing import TYPE_CHECKING
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QWidget
+
+if TYPE_CHECKING:
+    from .app import MainWindow
 
 MAC, WIN = sys.platform == "darwin", sys.platform == "win32"
 
@@ -71,6 +76,52 @@ def inset_window_buttons(win: QWidget) -> None:
         send(window, "setTitlebarSeparatorStyle:", (ctypes.c_long,), (1,), None)  # sin línea debajo
     except Exception:  # noqa: BLE001 - es solo estética
         pass
+
+
+def menu_bar(win: "MainWindow", binds: dict) -> list[str]:
+    """macOS: los comandos de la app en la barra de menús de arriba. Devuelve los atajos que se queda.
+
+    `binds` es {atajo: función}. Los de las flechas no se ponen aquí: en el buscador son para el texto."""
+    if not (MAC and _native()):
+        return []
+    from PySide6.QtGui import QAction, QKeySequence
+
+    used: list[str] = []
+    pl = win.player
+    menus = {
+        "Archivo": [("Nueva playlist…", "Ctrl+N"), ("Añadir carpeta de música…", "Ctrl+O"),
+                    ("Importar de Spotify…", win._import_spotify_dialog), None, ("Cerrar ventana", "Ctrl+W")],
+        "Visualización": [("Buscar", "Ctrl+1"), ("Cola", "Ctrl+2"), ("Todas las canciones", "Ctrl+3"),
+                          ("Descargas", "Ctrl+4"), None, ("Ir al buscador", "Ctrl+F"), ("Ecualizador", "Ctrl+E")],
+        "Reproducción": [("Reproducir o pausar", pl.toggle_pause), ("Siguiente", pl.next), ("Anterior", pl.prev), None,
+                         ("Aleatorio", "Ctrl+S"), ("Repetir", "Ctrl+R"), ("Modo DJ", "Ctrl+D"), None,
+                         ("Modo gaming", "Ctrl+G"), ("Segundo plano", "Ctrl+B")],
+    }
+    binds = {**binds, "Ctrl+W": win.close}
+    bar = win.menuBar()
+    for title, items in menus.items():
+        menu = bar.addMenu(title)
+        for item in items:
+            if item is None:
+                menu.addSeparator()
+                continue
+            text, what = item
+            action = QAction(text, win)
+            if isinstance(what, str):
+                action.setShortcut(QKeySequence(what))
+                used.append(what)
+                what = binds[what]
+            action.triggered.connect(lambda _=False, fn=what: fn())
+            menu.addAction(action)
+    for text, seq, role in (("Ajustes…", "Ctrl+,", QAction.MenuRole.PreferencesRole),
+                            ("Salir de BeatShell", "Ctrl+Q", QAction.MenuRole.QuitRole)):
+        action = QAction(text, win)
+        action.setMenuRole(role)
+        action.setShortcut(QKeySequence(seq))
+        action.triggered.connect(lambda _=False, fn=binds[seq]: fn())
+        bar.actions()[0].menu().addAction(action)  # el sistema lo lleva al menú «BeatShell»
+        used.append(seq)
+    return [k for k in used if k != "Ctrl+W"]
 
 
 def paint_titlebar(win: QWidget, dark: bool, bg: str, text: str) -> None:

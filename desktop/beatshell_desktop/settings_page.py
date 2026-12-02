@@ -26,6 +26,7 @@ from BeatShell import eq
 from BeatShell.config import DATA_DIR
 
 from . import __version__, style, workers
+from .look import LOOK, keys
 from .widgets import Chip, PaletteCard, Switch
 
 if TYPE_CHECKING:
@@ -43,7 +44,7 @@ class SettingsPage(QScrollArea):
         body = QWidget(objectName="settingsBody")
         self.setWidget(body)
         self.v = QVBoxLayout(body)
-        self.v.setContentsMargins(30, 82, 34, 132)
+        self.v.setContentsMargins(30, LOOK.top + LOOK.top_h + 22, 34, 132)
         self.v.setSpacing(6)
         title = QLabel("Ajustes", objectName="pageTitle")
         self.v.addWidget(title)
@@ -174,13 +175,13 @@ class SettingsPage(QScrollArea):
                   "Para jugar con música: cierra la ventana del todo, cede el procesador a tu juego, despierta el "
                   "equipo lo mínimo y deja las descargas para después. La música y sus ajustes siguen igual. "
                   "Vuelves desde el icono de la " + ("barra de menús" if sys.platform == "darwin" else "bandeja")
-                  + ". Atajo: Ctrl+G (⌘G en Mac).")
+                  + keys(". Atajo: Ctrl+G."))
         go = QPushButton("Activar")
         go.setCursor(Qt.CursorShape.PointingHandCursor)
         go.clicked.connect(sh.go_background)
         self._row(lay, "Segundo plano", go,
                   "También cierra la ventana y gasta muy poco, pero las descargas siguen. Para trabajar con música "
-                  "de fondo. Atajo: Ctrl+B (⌘B en Mac).")
+                  + keys("de fondo. Atajo: Ctrl+B."))
         self._row(lay, "Bajo consumo con la ventana abierta",
                   self._switch(sh.settings.low_power, lambda on: sh.set_effects(low_power=on)),
                   "Sin cristal ni animaciones y con el motor de audio en modo económico. Va bien con batería o en "

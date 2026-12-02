@@ -65,15 +65,16 @@ from .widgets import (
     covers,
     mosaic_sources,
 )
+from .look import LOOK, keys
 from .spotify_page import ProfilePage
 
 if TYPE_CHECKING:
     from .shell import Shell
 
 SEARCH, QUEUE, COLLECTION, DOWNLOADS, SETTINGS, HOME, PROFILE = range(7)
-GAP = 12          # aire entre las piezas flotantes y la ventana
-SIDE_W = 270
-TOP_H = 48        # buscador
+GAP, SIDE_W = LOOK.gap, LOOK.side_w
+TOP, TOP_H = LOOK.top, LOOK.top_h  # buscador
+BUTTONS_H = 50    # macOS: franja de la barra lateral con los botones de la ventana
 PLAYER_H = 86
 KIND_NAME = {PLAYLIST: "Playlist", ALBUM: "Álbum", ARTIST: "Artista"}
 
@@ -111,7 +112,7 @@ class Page(QWidget):
         outer.addWidget(lst)
         self.head = QWidget()
         lay = QVBoxLayout(self.head)
-        lay.setContentsMargins(8, GAP + TOP_H + 22, 18, 4)
+        lay.setContentsMargins(8, TOP + TOP_H + 22, 18, 4)
         lay.setSpacing(3)
         self.title = QLabel(title, objectName="heroTitle" if hero else "pageTitle")
         self.sub = QLabel("", objectName="pageSub")
@@ -266,20 +267,21 @@ class MainWindow(QMainWindow):
     def _arrange(self) -> None:
         """Las piezas flotan: la barra lateral a un lado y, sobre el contenido, buscador y reproductor."""
         w, h = self.root.width(), self.root.height()
-        self.side.place(QRect(GAP, GAP, SIDE_W, h - 2 * GAP))
-        x = GAP + SIDE_W
+        full = LOOK.full_side
+        self.side.place(QRect(0, 0, SIDE_W, h) if full else QRect(GAP, GAP, SIDE_W, h - 2 * GAP))
+        x = SIDE_W if full else GAP + SIDE_W
         self.stack.setGeometry(x, 0, w - x, h)
         cw = w - x
         sw = min(cw - 2 * 30, 640)
-        self.header.place(QRect(x + 30, GAP, sw, TOP_H))
+        self.header.place(QRect(x + 30, TOP, sw, TOP_H))
         if self.drag:  # encima de la barra lateral, por encima del buscador y a su derecha
             home = self.stack.currentIndex() == HOME
-            self.drag[0].setGeometry(0, 0, x, GAP + 36)
-            self.drag[1].setGeometry(x, 0, cw, 40 if home else GAP)
-            self.drag[2].setGeometry(x + 30 + sw + SHADOW, 0, max(0, cw - sw - 30 - SHADOW), GAP + TOP_H)
+            self.drag[0].setGeometry(0, 0, x, BUTTONS_H)
+            self.drag[1].setGeometry(x, 0, cw, 40 if home else TOP)
+            self.drag[2].setGeometry(x + 30 + sw + SHADOW, 0, max(0, cw - sw - 30 - SHADOW), TOP + TOP_H)
             self.drag[0].raise_()
         self.modes.adjustSize()
-        self.modes.move(x + 30, GAP + TOP_H + 12)
+        self.modes.move(x + 30, TOP + TOP_H + 14)
         pw = min(cw - 2 * GAP - 4, 1060)
         self.bar.place(QRect(x + (cw - pw) // 2, h - GAP - PLAYER_H, pw, PLAYER_H))
         self.vol.setVisible(pw > 760)
@@ -305,10 +307,11 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ construcción
     def _build_sidebar(self) -> GlassPanel:
-        side = GlassPanel(self.root, self.t, self.fx, radius=26)
+        side = GlassPanel(self.root, self.t, self.fx, radius=LOOK.panel_r)
+        side.edge = LOOK.full_side
         v = QVBoxLayout(side)
-        # en macOS, los botones de la ventana van sobre el propio panel
-        v.setContentsMargins(12, 40 if self._unified else 12, 8, 12)
+        self._side_layout = v
+        self._side_margins()
         v.setSpacing(3)
         self.brand = Brand(self)
         self.brand.clicked.connect(lambda: self.show_page(HOME))
@@ -350,6 +353,11 @@ class MainWindow(QMainWindow):
         v.addWidget(nav(SETTINGS, "Ajustes", "settings"))
         return side
 
+    def _side_margins(self) -> None:
+        """En macOS, la franja de arriba es para los botones de la ventana (a pantalla completa no están)."""
+        strip = self._unified and not self.isFullScreen()
+        self._side_layout.setContentsMargins(12, BUTTONS_H if strip else 14 if LOOK.full_side else 12, 8, 12)
+
     def _add_menu(self) -> None:
         m = GlassMenu(self)
         m.addAction("Nueva playlist", self._new_playlist)
@@ -361,18 +369,18 @@ class MainWindow(QMainWindow):
         m.exec(self.b_add.mapToGlobal(QPoint(0, self.b_add.height() + 4)))
 
     def _build_header(self) -> GlassPanel:
-        panel = GlassPanel(self.root, self.t, self.fx, radius=TOP_H / 2)
+        panel = GlassPanel(self.root, self.t, self.fx, radius=LOOK.control(TOP_H))
         h = QHBoxLayout(panel)
         h.setContentsMargins(16, 0, 6, 0)
         h.setSpacing(10)
         self.s_icon = QLabel()
         h.addWidget(self.s_icon)
         self.search = QLineEdit(objectName="search")
-        self.search.setMinimumHeight(TOP_H - 6)
+        self.search.setMinimumHeight(TOP_H - 8)
         self.search.returnPressed.connect(self._submit_search)
         self.search.textEdited.connect(lambda _t: self.player.warm_youtube())
         h.addWidget(self.search, 1)
-        self.s_clear = Toggle(self.t, "close", "Borrar", 36, 36, 16)
+        self.s_clear = Toggle(self.t, "close", "Borrar", 30, 30, 14)
         self.s_clear.clicked.connect(lambda: (self.search.clear(), self.search.setFocus()))
         self.s_clear.hide()
         self.search.textChanged.connect(lambda t: self.s_clear.setVisible(bool(t)))
@@ -427,7 +435,7 @@ class MainWindow(QMainWindow):
         self.s_list = TrackList(self.t)
         self.s_list.model_.numbered = False
         p = Page("Buscar", self.s_list)
-        p.head.layout().setContentsMargins(8, GAP + TOP_H + 66, 18, 4)  # deja sitio a los modos
+        p.head.layout().setContentsMargins(8, TOP + TOP_H + 66, 18, 4)  # deja sitio a los modos
         self.s_play = p.button("Reproducir todo", primary=True)
         self.s_queue = p.button("Añadir a la cola")
         self.s_save = p.button("Guardar")
@@ -483,7 +491,7 @@ class MainWindow(QMainWindow):
         return p
 
     def _build_player_bar(self) -> GlassPanel:
-        bar = GlassPanel(self.root, self.t, self.fx, radius=PLAYER_H / 2)
+        bar = GlassPanel(self.root, self.t, self.fx, radius=min(LOOK.bar_r, PLAYER_H / 2))
         h = QHBoxLayout(bar)
         h.setContentsMargins(15, 8, 20, 8)
         h.setSpacing(14)
@@ -493,7 +501,7 @@ class MainWindow(QMainWindow):
         l = QHBoxLayout(left)
         l.setContentsMargins(0, 0, 0, 0)
         l.setSpacing(12)
-        self.cover = Cover(56, 28)
+        self.cover = Cover(56, min(28, int(LOOK.bar_r) - 6))
         left.setCursor(Qt.CursorShape.PointingHandCursor)
         left.setToolTip("Lo que está sonando")
         left.mousePressEvent = lambda _e: self.show_page(HOME)
@@ -521,11 +529,11 @@ class MainWindow(QMainWindow):
         row.setSpacing(8)
         row.addStretch(1)
         t = self.t
-        self.b_shuffle = Toggle(t, "shuffle", "Aleatorio (Ctrl+S)", 40, 36, 18)
-        self.b_prev = Toggle(t, "prev", "Anterior (Ctrl+←)", 44, 36, 22)
+        self.b_shuffle = Toggle(t, "shuffle", keys("Aleatorio (Ctrl+S)"), 40, 36, 18)
+        self.b_prev = Toggle(t, "prev", keys("Anterior (Ctrl+←)"), 44, 36, 22)
         self.b_play = PlayButton(t, 40)
-        self.b_next = Toggle(t, "next", "Siguiente (Ctrl+→)", 44, 36, 22)
-        self.b_repeat = Toggle(t, "repeat", "Repetir (Ctrl+R)", 40, 36, 18)
+        self.b_next = Toggle(t, "next", keys("Siguiente (Ctrl+→)"), 44, 36, 22)
+        self.b_repeat = Toggle(t, "repeat", keys("Repetir (Ctrl+R)"), 40, 36, 18)
         for b in (self.b_shuffle, self.b_prev, self.b_play, self.b_next, self.b_repeat):
             row.addWidget(b)
         row.addStretch(1)
@@ -558,10 +566,10 @@ class MainWindow(QMainWindow):
         rr.setContentsMargins(0, 0, 0, 0)
         rr.setSpacing(1)
         rr.addStretch(1)
-        self.b_eq = Toggle(t, "eq", "Ecualizador (Ctrl+E)", 38, 36, 18)
-        self.b_dj = Toggle(t, "dj", "Modo DJ (Ctrl+D)", 38, 36, 18)
-        self.b_game = Toggle(t, "gamepad", "Modo gaming: cierra la ventana y la música casi no gasta (Ctrl+G)", 38, 36, 19)
-        self.b_bg = Toggle(t, "moon", "Segundo plano: cierra la ventana y sigue sonando (Ctrl+B)", 38, 36, 18)
+        self.b_eq = Toggle(t, "eq", keys("Ecualizador (Ctrl+E)"), 38, 36, 18)
+        self.b_dj = Toggle(t, "dj", keys("Modo DJ (Ctrl+D)"), 38, 36, 18)
+        self.b_game = Toggle(t, "gamepad", keys("Modo gaming: cierra la ventana y la música casi no gasta (Ctrl+G)"), 38, 36, 19)
+        self.b_bg = Toggle(t, "moon", keys("Segundo plano: cierra la ventana y sigue sonando (Ctrl+B)"), 38, 36, 18)
         self.b_vol = Toggle(t, "volume", "Silenciar (M)", 38, 36, 18)
         self.b_game.clicked.connect(self.shell.go_gaming)
         self.b_bg.clicked.connect(self.shell.go_background)
@@ -573,7 +581,7 @@ class MainWindow(QMainWindow):
         return bar
 
     def _build_eq(self) -> GlassPanel:
-        panel = GlassPanel(self.root, self.t, self.fx, radius=30, strong=True)
+        panel = GlassPanel(self.root, self.t, self.fx, radius=LOOK.panel_r, strong=True)
         v = QVBoxLayout(panel)
         v.setContentsMargins(0, 0, 0, 0)
         self.eq = EqPanel(self.t, self.player)
@@ -671,6 +679,8 @@ class MainWindow(QMainWindow):
             "Ctrl+,": lambda: self.show_page(SETTINGS),
             "Ctrl+Q": self.shell.quit,
         }
+        for seq in system.menu_bar(self, binds):  # macOS: estos ya los lleva la barra de menús
+            del binds[seq]
         for seq, fn in binds.items():
             QShortcut(QKeySequence(seq), self, activated=fn)
         for key, fn in ((Qt.Key.Key_MediaPlay, pl.toggle_pause),
@@ -775,13 +785,13 @@ class MainWindow(QMainWindow):
         rep = pl.queue.repeat
         self.b_repeat.set_state(rep != "off", "repeat-one" if rep == "one" else "repeat",
                                 {"off": "Repetir: no", "all": "Repetir: toda la cola",
-                                 "one": "Repetir: esta canción"}[rep] + " (Ctrl+R)")
+                                 "one": "Repetir: esta canción"}[rep] + keys(" (Ctrl+R)"))
         vol = 0 if pl.muted else pl.volume
         self.vol.set_fraction(vol / 100)
-        self.vol.setToolTip(f"Volumen {vol} %  ·  rueda del ratón o Ctrl+↑↓")
+        self.vol.setToolTip(keys(f"Volumen {vol} %  ·  rueda del ratón o Ctrl+↑↓"))
         self.b_vol.set_state(False, "mute" if vol == 0 else "volume-low" if vol < 45 else "volume")
-        self.b_eq.set_state(pl.cfg.eq_preset != eq.DEFAULT, tip=f"Ecualizador: {pl.cfg.eq_preset} (Ctrl+E)")
-        self.b_dj.set_state(pl.cfg.dj_mode, tip="Modo DJ: fundidos, volumen igualado y radio infinita (Ctrl+D)")
+        self.b_eq.set_state(pl.cfg.eq_preset != eq.DEFAULT, tip=keys(f"Ecualizador: {pl.cfg.eq_preset} (Ctrl+E)"))
+        self.b_dj.set_state(pl.cfg.dj_mode, tip=keys("Modo DJ: fundidos, volumen igualado y radio infinita (Ctrl+D)"))
         if self.eq_panel.isVisible():
             self.eq.sync()
         self._mark_playing()
@@ -1544,6 +1554,7 @@ class MainWindow(QMainWindow):
         super().changeEvent(e)
         if e.type() == QEvent.Type.WindowStateChange:
             self.shell.window_hidden(self.isMinimized())
+            self._side_margins()
             self._arrange()
 
     def closeEvent(self, e) -> None:  # noqa: ANN001, N802

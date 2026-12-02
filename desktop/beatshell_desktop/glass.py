@@ -43,6 +43,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QVBoxLayout, QWidget
 
+from .look import LOOK
 from .style import Theme
 
 
@@ -394,6 +395,7 @@ class GlassPanel(QWidget):
         super().__init__(root)
         self.root, self.t, self.fx = root, theme, fx
         self.radius, self.strong = radius, strong
+        self.edge = False  # pegado al borde izquierdo de la ventana, de arriba abajo
         self.content: QWidget | None = None  # lo que se desliza por debajo
         self._behind: QImage | None = None
         self._refresh = QTimer(self, singleShot=True, interval=0)
@@ -458,6 +460,10 @@ class GlassPanel(QWidget):
     def paintEvent(self, _e) -> None:  # noqa: ANN001, N802
         p = QPainter(self)
         r = self.panel_rect()
+        if self.edge:  # pegado a la ventana: sin sombra ni esquinas, solo el canto que da al contenido
+            p.fillRect(r, self.t.glass(self.strong) if self.fx.glass else QColor(self.t.solid))
+            p.fillRect(QRectF(r.right() - 1, r.top(), 1, r.height()), self.t.hairline())
+            return
         paint_surface(p, r, min(self.radius, r.height() / 2), self.t, self.fx, self._behind, self.strong)
         p.end()
 
@@ -493,7 +499,7 @@ class GlassMenu(QMenu):
             win = root.window()
             p = QPainter(self)
             r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-            paint_surface(p, r, 18, win.t, win.fx, self._behind, strong=True, shadow=False)
+            paint_surface(p, r, LOOK.menu_r, win.t, win.fx, self._behind, strong=True, shadow=False)
             p.end()
         super().paintEvent(e)
 
@@ -560,7 +566,7 @@ class Sheet(QWidget):
         no, yes = QPushButton("Cancelar"), QPushButton(ok, objectName="danger" if danger else "primary")
         no.clicked.connect(lambda: self.finish(None))
         yes.clicked.connect(on_ok)
-        for b in (no, yes):
+        for b in ((yes, no) if LOOK.ok_first else (no, yes)):
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             row.addWidget(b, 1)
         self.v.addLayout(row)
@@ -618,7 +624,7 @@ class Sheet(QWidget):
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(0, 0, 0, int((110 if self.t.dark else 70) * self._k)))
         p.setOpacity(self._k)
-        paint_surface(p, QRectF(self.panel.geometry()), 30, self.t, self.fx, self._behind, strong=True)
+        paint_surface(p, QRectF(self.panel.geometry()), LOOK.panel_r, self.t, self.fx, self._behind, strong=True)
         p.end()
 
     def mousePressEvent(self, e) -> None:  # noqa: ANN001, N802
