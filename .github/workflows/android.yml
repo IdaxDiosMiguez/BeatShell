@@ -37,7 +37,7 @@ jobs:
 
       - name: Pruebas de Python (sin red)
         run: |
-          python -m pip install "yt-dlp==2026.11.23"
+          python -m pip install "yt-dlp==2026.11.23" platformdirs
           PYTHONPATH=android/app/src/main/python:src python -m unittest discover android/tests
           PYTHONPATH=src python -m unittest discover tests
 
