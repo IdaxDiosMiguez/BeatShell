@@ -66,7 +66,10 @@ object Py {
         val app = context.applicationContext
         Thread({
             try {
-                if (!Python.isStarted()) Python.start(AndroidPlatform(app))
+                if (!Python.isStarted()) {
+                    repairRuntime(app)
+                    Python.start(AndroidPlatform(app))
+                }
                 val mod = Python.getInstance().getModule("beatshell_android")
                 ytdlpVersion = mod.callAttr("init", app.filesDir.absolutePath).toString()
                 ready.complete(mod)
@@ -75,6 +78,20 @@ object Py {
                 ready.completeExceptionally(t)
             }
         }, "python-init").start()
+    }
+
+    /**
+     * Si el móvil se apaga de golpe justo después de instalar, los archivos de Python pueden quedar
+     * a 0 bytes aunque Chaquopy ya los haya apuntado como extraídos, y la app se cerraría siempre al
+     * abrirse. Olvidando esos apuntes los vuelve a extraer del APK. Devuelve si hizo falta.
+     */
+    internal fun repairRuntime(context: Context): Boolean {
+        val dir = java.io.File(context.filesDir, "chaquopy")
+        val files = dir.listFiles().orEmpty().filter { it.isFile } +
+            java.io.File(dir, "bootstrap-native").walkTopDown().filter { it.isFile }
+        if (files.none { it.length() == 0L }) return false
+        Log.w(TAG, "Archivos de Python vacíos: se extraen de nuevo")
+        return context.getSharedPreferences("chaquopy", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
     private fun module(): PyObject = try {
