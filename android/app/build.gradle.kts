@@ -25,8 +25,8 @@ android {
         applicationId = "io.github.idaxdiosmiguez.beatshell"
         minSdk = 24
         targetSdk = 36
-        versionCode = (System.getenv("BEATSHELL_VERSION_CODE") ?: "6").toInt()
-        versionName = "0.5.1"
+        versionCode = (System.getenv("BEATSHELL_VERSION_CODE") ?: "7").toInt()
+        versionName = "0.6.0"
         ndk {
             // Teléfonos de 64 bits (casi todos) y emuladores x86_64.
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -106,6 +106,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-session:$media3")
     implementation("androidx.media3:media3-common-ktx:$media3")
+    implementation("androidx.media3:media3-inspector:$media3")  // leer canciones enteras para dibujar su onda
 
     implementation(platform("androidx.compose:compose-bom:2026.11.01"))
     implementation("androidx.compose.ui:ui")

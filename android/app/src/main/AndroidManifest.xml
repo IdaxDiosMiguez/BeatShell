@@ -55,7 +55,30 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="spotify" />
             </intent-filter>
+            <!-- Una playlist compartida (Nombre.beatshell.json) que llega por WhatsApp, correo, Archivos… -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/json" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/json" />
+            </intent-filter>
         </activity>
+
+        <!-- Para compartir una playlist como archivo -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/shared_files" />
+        </provider>
 
         <!-- El icono del lanzador, uno por paleta (ui/AppPalette.kt activa el elegido en Ajustes). El primero
              se llama como la actividad de antes: así no se pierden los accesos directos al actualizar. -->

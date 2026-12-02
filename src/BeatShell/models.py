@@ -28,6 +28,7 @@ class Track:
     spotify_uri: str | None = None
     thumb: str | None = None  # URL de portada remota
     track_no: int | None = None
+    mix: str | None = None  # en la cola: playlist de la que viene (para sus transiciones)
     # Identificador único de *esta entrada* (en cola o playlist), no de la canción.
     uid: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
 

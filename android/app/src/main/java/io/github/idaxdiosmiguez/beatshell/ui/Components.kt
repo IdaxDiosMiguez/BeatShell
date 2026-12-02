@@ -184,6 +184,8 @@ fun TrackList(
     queue: Boolean = false,
     state: LazyListState = rememberLazyListState(),
     contentPadding: PaddingValues = LocalScreenPadding.current,
+    /** Lo que va entre la canción i y la siguiente. */
+    between: (@Composable (Int) -> Unit)? = null,
 ) {
     val overlay = LocalOverlay.current
     LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = contentPadding,
@@ -192,6 +194,7 @@ fun TrackList(
         if (tracks.isEmpty()) item(key = "empty") { EmptyText(empty, emptyIcon) }
         items(tracks.size, key = { "${tracks[it].uid}-$it" }, contentType = { "track" }) { i ->
             val t = tracks[i]
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
             TrackRow(
                 t, current = if (queue) i == currentIndex else currentKey != null && t.key == currentKey, playing = playing,
                 onClick = { onClick(i) },
@@ -199,6 +202,8 @@ fun TrackList(
                 modifier = Modifier.widthIn(max = 720.dp),
                 dim = queue && i < currentIndex,
             )
+            if (between != null && i < tracks.lastIndex) between(i)
+            }
         }
     }
 }

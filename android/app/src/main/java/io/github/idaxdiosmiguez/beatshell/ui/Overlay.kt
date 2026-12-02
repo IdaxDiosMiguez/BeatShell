@@ -109,6 +109,11 @@ sealed interface OverlaySpec {
     ) : OverlaySpec
 
     data class Equalizer(val library: Library) : OverlaySpec
+
+    /** Transición entre la canción [index] y la siguiente. [add]: si no había ninguna, se crea ya. */
+    data class EditTransition(val vm: MainViewModel, val playlistId: String, val index: Int, val add: Boolean) : OverlaySpec
+
+    data class SpotifySync(val vm: MainViewModel, val playlistId: String) : OverlaySpec
 }
 
 /** La hoja de cristal que esté abierta. Van dentro de la propia ventana para poder refractar lo de detrás. */
@@ -162,6 +167,8 @@ fun OverlayHost(state: OverlayState) {
                             is OverlaySpec.PickPlaylist -> PickPlaylistContent(s, state::dismiss)
                             is OverlaySpec.PickVersion -> PickVersionContent(s, state::dismiss)
                             is OverlaySpec.Equalizer -> EqualizerContent(s.library)
+                            is OverlaySpec.EditTransition -> TransitionContent(s.vm, s.playlistId, s.index, s.add, state::dismiss)
+                            is OverlaySpec.SpotifySync -> SyncContent(s.vm, s.playlistId, state::dismiss)
                         }
                     }
                 }
@@ -177,6 +184,8 @@ private fun titleOf(s: OverlaySpec) = when (s) {
     is OverlaySpec.PickPlaylist -> "Añadir a playlist"
     is OverlaySpec.PickVersion -> "Elegir versión"
     is OverlaySpec.Equalizer -> "Ecualizador"
+    is OverlaySpec.EditTransition -> "Transición"
+    is OverlaySpec.SpotifySync -> "Sincronizar con Spotify"
 }
 
 @Composable

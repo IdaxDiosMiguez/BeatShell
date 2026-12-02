@@ -47,6 +47,7 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
@@ -60,6 +61,8 @@ import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HideImage
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.JoinInner
+import androidx.compose.material.icons.rounded.LayersClear
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
@@ -72,7 +75,9 @@ import androidx.compose.material.icons.rounded.RemoveDone
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -123,6 +128,8 @@ import io.github.idaxdiosmiguez.beatshell.core.Py
 import io.github.idaxdiosmiguez.beatshell.core.SoundSettings
 import io.github.idaxdiosmiguez.beatshell.core.SpotifyUserPage
 import io.github.idaxdiosmiguez.beatshell.core.Track
+import io.github.idaxdiosmiguez.beatshell.core.between
+import io.github.idaxdiosmiguez.beatshell.core.spotifyRef
 import io.github.idaxdiosmiguez.beatshell.download.DownloadJob
 import io.github.idaxdiosmiguez.beatshell.download.DownloadState
 import io.github.idaxdiosmiguez.beatshell.download.Downloads
@@ -412,7 +419,10 @@ private fun ProfileView(vm: MainViewModel, page: SpotifyUserPage, pad: PaddingVa
                     Text("Tiene ${page.total}, pero Spotify solo enseña las ${page.playlists.size} primeras. Para añadir otra, pega su enlace.",
                         color = c.muted, fontSize = 13.sp, lineHeight = 18.sp)
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
+                var mode by remember { mutableStateOf(vm.library.syncMode) }
+                SyncModePicker(mode, { mode = it; vm.library.syncMode = it })
+                Spacer(Modifier.height(14.dp))
                 val all = selected.size == page.playlists.size
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PillButton(if (all) "Quitar todas" else "Elegir todas", icon = if (all) Icons.Rounded.RemoveDone else Icons.Rounded.DoneAll) {
@@ -574,7 +584,7 @@ fun LibraryHome(
                 overlay.menu("Biblioteca", "${visible.size} playlist${if (visible.size == 1) "" else "s"}", null, actions = listOf(
                     MenuAction("Nueva playlist", Icons.Rounded.Add, run = onNewPlaylist),
                     MenuAction("Importar de Spotify…", Icons.Rounded.Link, run = onImportSpotify),
-                    MenuAction("Importar playlists.json", Icons.Rounded.FileDownload, run = onImport),
+                    MenuAction("Importar archivo de playlists", Icons.Rounded.FileDownload, run = onImport),
                     MenuAction("Exportar playlists.json", Icons.Rounded.FileUpload, run = onExport),
                     MenuAction("Ajustes", Icons.Rounded.Settings) { open(LibPage.Settings) },
                 ))
@@ -650,7 +660,14 @@ private fun PlaylistRow(p: Playlist, modifier: Modifier = Modifier, onClick: () 
             Spacer(Modifier.height(3.dp))
             val kind = if (p.kind == KIND_ALBUM) "Álbum" else "Playlist"
             val who = p.artist.ifBlank { if (p.tracks.size == 1) "1 canción" else "${p.tracks.size} canciones" }
-            Text("$kind · $who", color = c.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val pending = p.sync?.pending
+            if (pending?.any == true) Text("En Spotify: ${pending.text}", color = c.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            else Text("$kind · $who", color = c.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (p.sync != null) {
+            Spacer(Modifier.width(10.dp))
+            Icon(Icons.Rounded.Sync, "Sincronizada con Spotify", tint = if (p.sync.pending.any) c.accent else c.faint, modifier = Modifier.size(19.dp))
+            Spacer(Modifier.width(4.dp))
         }
     }
 }
@@ -679,10 +696,21 @@ fun SavedPlaylistScreen(vm: MainViewModel, actions: TrackActions, id: String, ui
         LaunchedEffect(Unit) { onBack() }
         return
     }
+    val context = LocalContext.current
+    val sound by vm.library.sound.collectAsState()
+    val mixing by vm.mixing.collectAsState()
+    var editing by rememberSaveable(id) { mutableStateOf(false) }
+    val tracks = remember(p.tracks, id) { vm.tracksOf(p) }
+    val canMix = sound.customFades && p.tracks.size > 1
     val choosePhoto = { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
     val more = {
         overlay.menu(p.name, summary(p.tracks), p.image, p.tracks, buildList {
-            addAll(actions.forAll(p.tracks))
+            addAll(actions.forAll(tracks))
+            if (tracks.isNotEmpty()) add(MenuAction("Compartir", Icons.Rounded.Share) { vm.share(context, p) })
+            if (p.spotifyRef != null) add(MenuAction("Sincronizar con Spotify…", Icons.Rounded.Sync) { overlay.show(OverlaySpec.SpotifySync(vm, p.id)) })
+            if (p.transitions.isNotEmpty() && sound.customFades) add(MenuAction("Quitar todas las transiciones", Icons.Rounded.LayersClear, danger = true) {
+                overlay.confirm("¿Quitar las transiciones?", "«${p.name}» volverá a sonar sin mezclas a medida. Las canciones se quedan.", "Quitar") { vm.library.clearTransitions(p.id) }
+            })
             add(MenuAction("Renombrar", Icons.Rounded.Edit) { overlay.input("Renombrar", p.name, "Guardar") { vm.library.rename(p.id, it) } })
             add(MenuAction("Cambiar foto", Icons.Rounded.Image) { choosePhoto() })
             if (p.customThumb != null) add(MenuAction("Quitar foto", Icons.Rounded.HideImage) { vm.removePhoto(p.id) })
@@ -697,10 +725,10 @@ fun SavedPlaylistScreen(vm: MainViewModel, actions: TrackActions, id: String, ui
     GlassScreen(chrome = { PageChrome(onBack, more) }) {
         val pad = LocalScreenPadding.current
         TrackList(
-            tracks = p.tracks,
+            tracks = tracks,
             currentKey = ui.current?.key,
             playing = ui.isPlaying,
-            onClick = { vm.player.playList(p.tracks, it) },
+            onClick = { vm.player.playList(tracks, it) },
             menu = { i, t ->
                 actions.common(t) + listOfNotNull(
                     MenuAction("Subir", Icons.Rounded.ArrowUpward) { vm.library.moveIn(p.id, i, -1) }.takeIf { i > 0 },
@@ -709,23 +737,77 @@ fun SavedPlaylistScreen(vm: MainViewModel, actions: TrackActions, id: String, ui
                 )
             },
             contentPadding = PaddingValues(bottom = pad.calculateBottomPadding()),
+            between = if (!canMix || !editing) null else { i ->
+                val t = remember(p.transitions, tracks, i) { p.transitions.between(tracks[i], tracks[i + 1]) }
+                TransitionChip(t, { overlay.show(OverlaySpec.EditTransition(vm, p.id, i, add = t == null)) }, Modifier.widthIn(max = 720.dp))
+            },
             header = {
                 val spotify = p.sourceUrl?.contains("spotify.com") == true
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 CollectionHero(
                     title = p.name,
                     owner = p.artist,
                     info = listOf(if (p.kind == KIND_ALBUM) "Álbum" else if (spotify) "Playlist de Spotify" else "Playlist", summary(p.tracks)).joinToString(" · "),
                     thumb = p.image,
                     tracks = p.tracks,
-                    onPlay = { vm.player.playList(p.tracks) },
-                    onShuffle = { vm.player.shuffleList(p.tracks) },
+                    onPlay = { vm.player.playList(tracks) },
+                    onShuffle = { vm.player.shuffleList(tracks) },
                     topPadding = pad.calculateTopPadding() + 40.dp,
                     onCoverClick = { choosePhoto() },
                 )
+                if (canMix || p.spotifyRef != null) Row(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (canMix) ToggleChip("Transiciones", Icons.Rounded.JoinInner, editing) { editing = !editing }
+                    if (p.spotifyRef != null) ToggleChip(if (p.sync != null) "Sincronizada" else "Sincronizar", Icons.Rounded.Sync, p.sync != null, toggle = false) {
+                        overlay.show(OverlaySpec.SpotifySync(vm, p.id))
+                    }
+                }
+                SyncBanner(vm, p, Modifier.padding(bottom = 12.dp))
+                AnimatedVisibility(canMix && editing) { MixCard(vm, p, mixing) }
+                }
             },
             empty = "Esta playlist está vacía. Añade canciones desde su menú «⋮».",
             emptyIcon = Icons.Rounded.MusicNote,
         )
+    }
+}
+
+/** Una píldora que se queda encendida. */
+@Composable
+private fun ToggleChip(text: String, icon: ImageVector, on: Boolean, toggle: Boolean = true, onClick: () -> Unit) {
+    val c = LocalBs.current
+    val shape = RoundedCornerShape(50)
+    Row(Modifier.heightIn(min = 46.dp).then(if (on) Modifier.clip(shape).background(c.accent.copy(alpha = 0.18f)).border(1.dp, c.accent.copy(alpha = 0.35f), shape) else Modifier.frost(shape))
+        .then(if (toggle) Modifier.toggleable(on, role = Role.Switch) { onClick() } else Modifier.clickable(role = Role.Button, onClick = onClick))
+        .padding(horizontal = 17.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = if (on) c.accent else c.text, modifier = Modifier.size(19.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(text, color = if (on) c.accent else c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+/** Al editar las transiciones: cuántas hay y el botón para hacerlas todas de una vez. */
+@Composable
+private fun MixCard(vm: MainViewModel, p: Playlist, mixing: MainViewModel.Mixing?) {
+    val c = LocalBs.current
+    val pairs = p.tracks.size - 1
+    val have = remember(p.tracks, p.transitions) { p.tracks.zipWithNext().count { (a, b) -> p.transitions.between(a, b) != null } }
+    val here = mixing?.takeIf { it.playlistId == p.id }
+    Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp).frost(RoundedCornerShape(26.dp)).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(if (here != null) "Mezclando ${here.done + 1} de ${here.total}…" else if (have == 0) "Sin transiciones" else "$have de $pairs transiciones",
+                    color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (here != null) "Escucha cada canción para cuadrar los ritmos" else if (have == pairs) "Toca una para cambiarla" else "Toca entre dos canciones o hazlas todas a la vez",
+                    color = c.muted, fontSize = 13.sp, lineHeight = 17.sp)
+            }
+            Spacer(Modifier.width(10.dp))
+            if (here != null) PillButton("Parar", onClick = vm::stopMixing)
+            else if (have < pairs) PillButton("Mezclar todas", primary = have == 0, icon = Icons.Rounded.AutoFixHigh) { vm.mixAll(p.id) }
+        }
+        if (here != null) {
+            Spacer(Modifier.height(12.dp))
+            LinearProgressIndicator({ here.done.toFloat() / here.total }, Modifier.fillMaxWidth().height(4.dp), color = c.accent, trackColor = c.frost, drawStopIndicator = {})
+        }
     }
 }
 
@@ -872,8 +954,18 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                         }
                     }
                 }
+                SwitchRow("Transiciones personalizadas", "Añade un botón en tus playlists para elegir cómo se mezcla cada canción con la siguiente, como un DJ. " +
+                    "Se guardan con la playlist y se comparten con ella.", sound.customFades) { vm.library.setSound(sound.copy(customFades = it)) }
                 SwitchRow("Arranque instantáneo", "La canción que eliges empieza al momento, aunque gasta más datos. Sin esto tarda unos 5 s, " +
                     "pero siempre suena en calidad alta. Las siguientes de la cola siempre van en calidad alta.", fast) { fast = it; vm.library.fastStart = it }
+            }
+            SettingsGroup("Spotify") {
+                var mobile by remember { mutableStateOf(vm.library.syncOnMobile) }
+                SwitchRow("Sincronizar también con datos móviles", "Las playlists sincronizadas se miran al abrir la app y al conectarte a una wifi. Con esto, también sin wifi.", mobile) {
+                    mobile = it
+                    vm.library.syncOnMobile = it
+                    if (it) vm.sync.checkAll()
+                }
             }
             SettingsGroup("Aspecto") {
                 val supported = com.kyant.backdrop.isRenderEffectSupported()
@@ -954,10 +1046,16 @@ private fun SwitchRow(title: String, text: String, checked: Boolean, enabled: Bo
             Text(text, color = c.muted, fontSize = 13.sp, lineHeight = 18.sp)
         }
         Spacer(Modifier.width(14.dp))
-        Switch(checked = checked, onCheckedChange = null, enabled = enabled,
-            colors = SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.accentText,
-                uncheckedTrackColor = c.frost, uncheckedBorderColor = c.faint, uncheckedThumbColor = c.faint))
+        BsSwitch(checked, enabled)
     }
+}
+
+@Composable
+internal fun BsSwitch(checked: Boolean, enabled: Boolean = true) {
+    val c = LocalBs.current
+    Switch(checked = checked, onCheckedChange = null, enabled = enabled,
+        colors = SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.accentText,
+            uncheckedTrackColor = c.frost, uncheckedBorderColor = c.faint, uncheckedThumbColor = c.faint))
 }
 
 // ====================================================================== Cola

@@ -57,6 +57,19 @@ Requisitos: Android 7.0 o superior en un teléfono de 64 bits (prácticamente to
   Desde Android 12, los enlaces que tocas en el navegador o en otras apps se abren en su app
   oficial o en el navegador; para que BeatShell aparezca en «Abrir con», actívalo en *Ajustes del
   sistema → Apps → BeatShell → Abrir de forma predeterminada → Añadir enlace*. Compartir funciona siempre.
+- **Mantener sincronizada** una playlist de Spotify: se elige al copiarla de un perfil o después, con el botón
+  *Sincronizar* de la playlist. Se mira al abrir BeatShell y al conectarse a una wifi mientras la app sigue viva
+  (con *Ajustes → Sincronizar también con datos móviles*, también sin wifi). Con **Avisarme**, si ha cambiado sale
+  un botón *Actualizar*; con **Automática** se pone al día sola. Las canciones que hayas añadido tú se quedan, y
+  las que sigan estando conservan su descarga y sus transiciones. Solo playlists públicas, hasta 100 canciones.
+- **Transiciones personalizadas**: se encienden en *Ajustes → Transiciones personalizadas*, y entonces cada playlist
+  tiene un botón *Transiciones* para decidir cómo se mezcla cada canción con la siguiente: por dónde sale una y entra
+  la otra (arrastrando las ondas), cuánto dura, en qué momento manda la nueva y el estilo (suave, mezcla, graves,
+  filtro, subida, eco o corte). *Igualar el ritmo* ajusta la velocidad de la que sale y hace que los golpes caigan a la
+  vez; *Escuchar* toca solo ese trozo, y *Mezclar todas* hace las que falten por su cuenta. Funcionan aunque el modo
+  DJ esté apagado. Spotify no publica las mezclas de sus playlists, así que no se pueden copiar de allí.
+- **Compartir una playlist** con sus transiciones: *⋮ → Compartir* manda un archivo `.beatshell.json` que se abre con
+  BeatShell en otro teléfono o en el ordenador. No lleva nada tuyo: solo las canciones y cómo se mezclan.
 - **Cola**: pestaña *Cola*. Tocar salta a esa canción; el menú `⋮` permite quitar o mover.
   Aleatorio y repetir (todo / una) están en el reproductor a pantalla completa.
 - **Reproductor**: toca la cápsula de abajo para abrirlo. Desliza la portada a los lados para cambiar de

@@ -35,6 +35,10 @@ data class Playlist(
     val thumb: String? = null,
     /** Foto elegida por ti (file://…); manda sobre [thumb] mientras exista en este teléfono. */
     val customThumb: String? = null,
+    /** Transiciones a medida entre pares de canciones. */
+    val transitions: List<Transition> = emptyList(),
+    /** Si se mantiene igual que la de Spotify. */
+    val sync: SyncState? = null,
 ) {
     val isFolder: Boolean get() = kind == "folder"
     val image: String? get() = customThumb?.takeIf { localExists(it) } ?: thumb
@@ -46,7 +50,9 @@ data class Playlist(
         put("parent", parent ?: JSONObject.NULL); put("artist", artist)
         put("thumb", thumb ?: JSONObject.NULL)
         put("custom_thumb", customThumb ?: JSONObject.NULL)
-        put("tracks", Track.listToJson(tracks))
+        put("tracks", Track.listToJson(tracks.map { if (it.mix == null) it else it.copy(mix = null) }))
+        if (transitions.isNotEmpty()) put("transitions", JSONArray().apply { transitions.forEach { put(it.toJson()) } })
+        sync?.let { put("sync", it.toJson()) }
     }
 
     companion object {
@@ -61,6 +67,8 @@ data class Playlist(
             thumb = o.optStringOrNull("thumb"),
             customThumb = o.optStringOrNull("custom_thumb"),
             tracks = Track.listFromJson(o.optJSONArray("tracks")),
+            transitions = Transition.listFromJson(o.optJSONArray("transitions")),
+            sync = SyncState.fromJson(o.optJSONObject("sync")),
         )
     }
 }
@@ -194,7 +202,7 @@ class Library private constructor(private val context: Context) {
         name: String, tracks: List<Track> = emptyList(), kind: String = KIND_PLAYLIST,
         sourceUrl: String? = null, artist: String = "", thumb: String? = null,
     ): Playlist {
-        val p = Playlist(uniqueName(name.trim().ifEmpty { "Nueva playlist" }), tracks.map { it.copyNew() },
+        val p = Playlist(uniqueName(name.trim().ifEmpty { "Nueva playlist" }), tracks.map { it.copyNew().copy(mix = null) },
             kind = kind, sourceUrl = sourceUrl, artist = artist, thumb = thumb)
         edit { it + p }
         return p
@@ -206,14 +214,19 @@ class Library private constructor(private val context: Context) {
 
     /**
      * Guarda playlists importadas. Si una ya estaba (mismo enlace) se actualizan sus canciones en
-     * vez de duplicarla, y las descargadas siguen usando el archivo. Devuelve (nuevas, actualizadas).
+     * vez de duplicarla, y las descargadas siguen usando el archivo. [sync] es el modo de sincronización
+     * que se les pone (null: el que tuvieran). Devuelve (nuevas, actualizadas).
      */
-    fun importCollections(cols: List<Collection>): Pair<Int, Int> {
+    fun importCollections(cols: List<Collection>, sync: SyncMode? = null): Pair<Int, Int> {
         var created = 0
         var updated = 0
         fun ident(t: Track) = t.spotifyUri ?: t.url ?: "${t.artist}|${t.title}".lowercase()
         edit { cur ->
             val out = cur.toMutableList()
+            fun keep(i: Int, col: Collection) {
+                if (sync != null && out[i].spotifyRef != null)
+                    out[i] = out[i].copy(sync = if (sync == SyncMode.OFF) null else SyncState.of(sync, col))
+            }
             for (col in cols) {
                 val kind = if (col.kind == "album") KIND_ALBUM else KIND_PLAYLIST
                 val i = out.indexOfFirst { col.url != null && it.sourceUrl == col.url && it.kind == kind }
@@ -228,6 +241,11 @@ class Library private constructor(private val context: Context) {
                     out += Playlist(name, col.tracks.map { it.copyNew() }, kind = kind, sourceUrl = col.url,
                         artist = col.owner, thumb = col.thumb)
                     created++
+                    keep(out.lastIndex, col)
+                } else if (out[i].sync != null) {  // conserva lo que has añadido tú
+                    out[i] = synced(out[i], col, out)
+                    updated++
+                    keep(i, col)
                 } else {
                     val old = out[i].tracks.associateBy(::ident)
                     val tracks = col.tracks.map { t ->
@@ -237,12 +255,74 @@ class Library private constructor(private val context: Context) {
                     out[i] = out[i].copy(tracks = tracks, thumb = col.thumb ?: out[i].thumb,
                         artist = col.owner.ifBlank { out[i].artist })
                     updated++
+                    keep(i, col)
                 }
             }
             out
         }
         return created to updated
     }
+
+    // ------------------------------------------------------------------ sincronizar con Spotify
+    private fun synced(p: Playlist, col: Collection, all: List<Playlist>): Playlist {
+        val s = p.sync ?: return p
+        val name = col.name.trim()
+        val taken = all.filter { it.id != p.id }.map { it.name.lowercase() }
+        return p.copy(
+            name = if (s.name.isNotEmpty() && p.name == s.name && name.isNotEmpty() && name.lowercase() !in taken) name else p.name,
+            tracks = Syncing.merge(p.tracks, s.ids, col.tracks),
+            thumb = col.thumb ?: p.thumb, artist = col.owner.ifBlank { p.artist },
+            sync = SyncState.of(s.mode, col),
+        )
+    }
+
+    private fun editSync(id: String, fn: (Playlist) -> Playlist) = edit { l -> l.map { if (it.id == id) fn(it) else it } }
+
+    /** Al activarlo en una que ya tenías se parte de lo que hay en ella. */
+    fun setSync(id: String, mode: SyncMode) = editSync(id) { p ->
+        when {
+            p.spotifyRef == null -> p
+            mode == SyncMode.OFF -> p.copy(sync = null)
+            p.sync != null -> p.copy(sync = p.sync.copy(mode = mode))
+            else -> p.copy(sync = SyncState(mode, p.tracks.filter { it.spotifyUri != null }.map { it.songId }, p.name))
+        }
+    }
+
+    /** Apunta lo que ha cambiado en Spotify, sin tocar la playlist. */
+    fun checkSync(id: String, col: Collection): SyncChange {
+        var change = SyncChange()
+        editSync(id) { p ->
+            val s = p.sync ?: return@editSync p
+            change = Syncing.compare(s.ids, col.tracks.map { it.songId })
+            p.copy(sync = s.copy(pending = change, checked = System.currentTimeMillis() / 1000.0, gone = false))
+        }
+        return change
+    }
+
+    fun syncGone(id: String) = editSync(id) { p -> p.copy(sync = p.sync?.copy(gone = true, checked = System.currentTimeMillis() / 1000.0)) }
+
+    /** Deja la playlist como está en Spotify. Devuelve lo que ha cambiado. */
+    fun applySync(id: String, col: Collection): SyncChange {
+        var change = SyncChange()
+        edit { l ->
+            l.map { p ->
+                if (p.id != id || p.sync == null) return@map p
+                change = Syncing.compare(p.sync.ids, col.tracks.map { it.songId })
+                synced(p, col, l)
+            }
+        }
+        return change
+    }
+
+    /** El último modo elegido al copiar playlists de Spotify: se ofrece ya marcado la próxima vez. */
+    var syncMode: SyncMode
+        get() = SyncMode.of(prefs.getString("sync_mode", null))
+        set(v) = prefs.edit { putString("sync_mode", v.id) }
+
+    /** Mirar si han cambiado también con datos móviles. */
+    var syncOnMobile: Boolean
+        get() = prefs.getBoolean("sync_mobile", false)
+        set(v) = prefs.edit { putBoolean("sync_mobile", v) }
 
     // ------------------------------------------------------------------ fotos propias
     private val coversDir = File(dir, "covers")
@@ -307,7 +387,7 @@ class Library private constructor(private val context: Context) {
             l.map { p ->
                 if (p.id != id) return@map p
                 val keys = p.tracks.map { it.key }.toSet()
-                val new = tracks.filter { it.key !in keys }.distinctBy { it.key }.map { it.copyNew() }
+                val new = tracks.filter { it.key !in keys }.distinctBy { it.key }.map { it.copyNew().copy(mix = null) }
                 added = new.size
                 p.copy(tracks = p.tracks + new)
             }
@@ -329,6 +409,39 @@ class Library private constructor(private val context: Context) {
             p.copy(tracks = t)
         }
     }
+
+    // ------------------------------------------------------------------ transiciones a medida
+    /** La guardada entre dos canciones de la cola que vienen de la misma playlist. */
+    fun transition(a: Track, b: Track): Transition? =
+        a.mix?.takeIf { it == b.mix }?.let(::playlist)?.transitions?.between(a, b)
+
+    /** Añade o cambia las de esos pares de canciones; las demás se quedan. */
+    fun setTransitions(id: String, items: List<Transition>) {
+        val new = items.mapNotNull { Transition.fromJson(it.toJson()) }.associateBy { it.a to it.b }
+        edit { l -> l.map { p -> if (p.id == id) p.copy(transitions = p.transitions.filterNot { (it.a to it.b) in new } + new.values) else p } }
+    }
+
+    /** Quita la de un par de canciones o, sin [pair], todas. */
+    fun clearTransitions(id: String, pair: Pair<Track, Track>? = null) {
+        val key = pair?.let { it.first.songId to it.second.songId }
+        edit { l -> l.map { p -> if (p.id == id) p.copy(transitions = if (key == null) emptyList() else p.transitions.filterNot { (it.a to it.b) == key }) else p } }
+    }
+
+    /** Guarda una playlist que te han compartido. Si ya la tienes igual, devuelve esa y false. */
+    fun addShared(s: SharedPlaylist): Pair<Playlist, Boolean> {
+        _playlists.value.firstOrNull { p ->
+            p.kind == s.kind && p.tracks.map { it.songId } == s.tracks.map { it.songId } && p.transitions.toSet() == s.transitions.toSet()
+        }?.let { return it to false }
+        val url = s.sourceUrl?.takeIf { u -> _playlists.value.none { it.sourceUrl == u } }
+        val p = Playlist(uniqueName(s.name), s.tracks.map { it.copyNew() }, kind = s.kind, sourceUrl = url, artist = s.artist,
+            thumb = s.thumb, transitions = s.transitions)
+        edit { it + p }
+        return p to true
+    }
+
+    /** El contenido de un archivo compartido → (playlist, si es nueva). null si el archivo es de otra cosa. */
+    fun importShared(text: String): Pair<Playlist, Boolean>? =
+        runCatching { JSONObject(text) }.getOrNull()?.takeIf { it.has("beatshell") }?.let { addShared(SharedPlaylist.fromJson(it)) }
 
     /** Exporta todas las playlists en el formato de escritorio. */
     fun exportJson(): String = toJson(_playlists.value)

@@ -30,6 +30,8 @@ data class Track(
     val thumb: String? = null,
     val trackNo: Int? = null,
     val uid: String = newUid(),
+    /** En la cola: playlist de la que viene, para sus transiciones. */
+    val mix: String? = null,
 ) {
     val videoId: String? get() = youtubeId(url)
     val isLocal: Boolean get() = path != null
@@ -66,6 +68,7 @@ data class Track(
         thumb?.let { put("thumb", it) }
         trackNo?.let { put("track_no", it) }
         put("uid", uid)
+        mix?.let { put("mix", it) }
     }
 
     /** URI que entiende el reproductor; `StreamResolver` traduce las beatshell:// al stream. */
@@ -117,6 +120,7 @@ data class Track(
             thumb = o.optStringOrNull("thumb"),
             trackNo = if (o.has("track_no") && !o.isNull("track_no")) o.optInt("track_no") else null,
             uid = o.optStringOrNull("uid") ?: newUid(),
+            mix = o.optStringOrNull("mix"),
         )
 
         fun fromJson(s: String): Track = fromJson(JSONObject(s))

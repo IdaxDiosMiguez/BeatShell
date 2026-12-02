@@ -9,9 +9,15 @@ import io.github.idaxdiosmiguez.beatshell.core.BeatShellError
 import io.github.idaxdiosmiguez.beatshell.core.Collection
 import io.github.idaxdiosmiguez.beatshell.core.KIND_ALBUM
 import io.github.idaxdiosmiguez.beatshell.core.Library
+import io.github.idaxdiosmiguez.beatshell.core.MixStyle
 import io.github.idaxdiosmiguez.beatshell.core.Playlist
 import io.github.idaxdiosmiguez.beatshell.core.Session
+import io.github.idaxdiosmiguez.beatshell.core.SharedPlaylist
+import io.github.idaxdiosmiguez.beatshell.core.SyncChange
+import io.github.idaxdiosmiguez.beatshell.core.SyncMode
 import io.github.idaxdiosmiguez.beatshell.core.Track
+import io.github.idaxdiosmiguez.beatshell.core.Transition
+import io.github.idaxdiosmiguez.beatshell.core.songId
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
@@ -187,6 +193,60 @@ class LibraryTest {
         f.delete()
         assertNull(lib.downloaded(track(1)))
         assertFalse(lib.isDownloaded(track(1)))
+    }
+
+    private fun sp(id: String) = Track("Canción $id", "Grupo", source = "spotify", spotifyUri = "spotify:track:$id")
+    private fun spotify(ids: String, name: String = "Verano") =
+        Collection(name, ids.map { sp("$it") }, "playlist", "spotify", url = "https://open.spotify.com/playlist/abc123")
+
+    @Test fun `una playlist sincronizada conserva lo tuyo`() {
+        lib.importCollections(listOf(spotify("ABC")), SyncMode.ASK)
+        val id = lib.playlists.value.single().id
+        lib.addTo(id, listOf(sp("Z")))
+        val uid = lib.playlist(id)!!.tracks[1].uid
+        assertEquals("1 nueva y 1 menos", lib.checkSync(id, spotify("CBD")).text)
+        assertEquals("ABCZ", titles(id))  // mirar no toca nada
+        reopen()
+        assertEquals(SyncChange(1, 1, true), lib.playlist(id)!!.sync!!.pending)
+        lib.applySync(id, spotify("CBD", "Otoño"))
+        assertEquals("CZBD", titles(id))
+        assertEquals(uid, lib.playlist(id)!!.tracks[2].uid)
+        assertEquals("Otoño", lib.playlist(id)!!.name)
+        assertFalse(lib.playlist(id)!!.sync!!.pending.any)
+        lib.rename(id, "La mía")
+        lib.importCollections(listOf(spotify("CBD", "Invierno")))  // volver a importarla es ponerla al día
+        assertEquals("La mía" to SyncMode.ASK, lib.playlist(id)!!.let { it.name to it.sync!!.mode })
+        assertEquals("CZBD", titles(id))
+        lib.setSync(id, SyncMode.OFF)
+        assertNull(lib.playlist(id)!!.sync)
+        lib.setSync(id, SyncMode.AUTO)
+        assertEquals(listOf("s:C", "s:Z", "s:B", "s:D"), lib.playlist(id)!!.sync!!.ids)
+        val other = lib.create("No es de Spotify")
+        lib.setSync(other.id, SyncMode.AUTO)
+        assertNull(lib.playlist(other.id)!!.sync)
+    }
+
+    @Test fun `las transiciones se guardan, se aplican en su playlist y se comparten`() {
+        val p = lib.create("Fiesta", listOf(sp("A"), sp("B"), track(1).copy(path = "content://media/7", thumb = "file:///x.jpg")))
+        val (a, b, c) = lib.playlist(p.id)!!.tracks
+        lib.setTransitions(p.id, listOf(Transition(a.songId, b.songId, MixStyle.ECHO, 12.0, out = 100.0), Transition(b.songId, c.songId)))
+        reopen()
+        assertEquals(MixStyle.ECHO, lib.transition(a.copy(mix = p.id), b.copy(mix = p.id))?.style)
+        assertNull(lib.transition(a, b))  // suenan sueltas, no desde la playlist
+        assertNull(lib.transition(b.copy(mix = p.id), a.copy(mix = p.id)))
+        val saved = lib.playlist(p.id)!!
+        val json = SharedPlaylist.of(saved).toJson().toString()
+        listOf("content://", "file://", a.uid, c.uid).forEach { assertFalse(it, it in json) }
+        assertEquals(saved to false, lib.importShared(json))  // ya la tienes igual
+        lib.clearTransitions(p.id, a to b)
+        assertEquals(1, lib.playlist(p.id)!!.transitions.size)
+        val (copy, new) = lib.importShared(json)!!
+        assertTrue(new)
+        assertEquals("Fiesta (2)" to 2, copy.name to copy.transitions.size)
+        assertNull(lib.importShared("[]"))  // es un playlists.json, no una compartida
+        assertThrows(BeatShellError::class.java) { lib.importShared("{\"beatshell\":\"playlist\",\"playlist\":{}}") }
+        lib.clearTransitions(p.id)
+        assertTrue(lib.playlist(p.id)!!.transitions.isEmpty())
     }
 
     @Test fun `ajustes se recuerdan`() {

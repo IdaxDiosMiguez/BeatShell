@@ -141,7 +141,7 @@ private fun PlayGlyph(ui: PlayerUi, size: Int, tint: androidx.compose.ui.graphic
 
 /** Barra de progreso: se toca o se arrastra para buscar; engorda mientras se arrastra. */
 @Composable
-fun SeekBar(fraction: Float, label: String, onDrag: (Float?) -> Unit, onSeek: (Float) -> Unit) {
+fun SeekBar(fraction: Float, label: String, onDrag: (Float?) -> Unit, name: String = "Posición de la canción", onSeek: (Float) -> Unit) {
     val c = LocalBs.current
     var width by remember { mutableFloatStateOf(1f) }
     var drag by remember { mutableStateOf<Float?>(null) }
@@ -155,7 +155,7 @@ fun SeekBar(fraction: Float, label: String, onDrag: (Float?) -> Unit, onSeek: (F
             .fillMaxWidth()
             .height(40.dp)
             .semantics {
-                contentDescription = "Posición de la canción"
+                contentDescription = name
                 stateDescription = label
                 progressBarRangeInfo = ProgressBarRangeInfo(shown, 0f..1f)
                 setProgress { seek(it.coerceIn(0f, 1f)); true }

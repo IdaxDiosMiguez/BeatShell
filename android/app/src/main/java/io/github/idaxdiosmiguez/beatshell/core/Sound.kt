@@ -42,6 +42,8 @@ data class SoundSettings(
     val dj: Boolean = false,
     /** Segundos de fundido entre canciones en modo DJ. */
     val crossfade: Int = 8,
+    /** Transiciones a medida en las playlists, aunque el modo DJ esté apagado. */
+    val customFades: Boolean = false,
 ) {
     val gains: List<Float> get() = if (preset == Eq.CUSTOM) custom else (Eq.preset(preset) ?: Eq.PRESETS[0]).gains
     val eqOn: Boolean get() = gains.any { it != 0f }
@@ -52,6 +54,7 @@ data class SoundSettings(
 
     fun toJson(): String = JSONObject().apply {
         put("preset", preset); put("custom", JSONArray(custom.map { it.toDouble() })); put("dj", dj); put("crossfade", crossfade)
+        put("custom_fades", customFades)
     }.toString()
 
     companion object {
@@ -68,6 +71,7 @@ data class SoundSettings(
                 },
                 dj = o.optBoolean("dj"),
                 crossfade = o.optInt("crossfade", 8).coerceIn(CROSSFADE_RANGE),
+                customFades = o.optBoolean("custom_fades"),
             )
         }.getOrDefault(SoundSettings())
     }

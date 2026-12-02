@@ -79,6 +79,8 @@ class Config:
     eq_custom: list = field(default_factory=lambda: [0.0] * 10)  # dB por banda (Personalizado)
     dj_mode: bool = False
     dj_crossfade: float = 8.0  # segundos de fundido entre canciones en modo DJ
+    custom_fades: bool = False  # transiciones a medida en las playlists
+    sync_mode: str = ""  # último modo elegido al copiar de Spotify: "" no | ask avisar | auto
     # auto: imagen real en Kitty/Ghostty, bloques en el resto · kitty: forzar · bloques: nunca
     cover_renderer: str = "auto"
     visualizer: bool = True  # false en equipos modestos: ahorra CPU

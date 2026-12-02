@@ -8,6 +8,7 @@ import io.github.idaxdiosmiguez.beatshell.core.Py
 import io.github.idaxdiosmiguez.beatshell.core.Track
 import io.github.idaxdiosmiguez.beatshell.download.DownloadState
 import io.github.idaxdiosmiguez.beatshell.download.Downloads
+import io.github.idaxdiosmiguez.beatshell.playback.WaveformReader
 import io.github.idaxdiosmiguez.beatshell.ui.PlayerController
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -78,6 +79,22 @@ class NetworkTest : AppOnScreen() {
             player.state.value.isPlaying && kotlin.math.abs(player.progress.value.durationMs / 1000.0 - live.duration!!) < 4
         }
         onMain { player.remove(0); player.release() }
+    }
+
+    @Test fun onda_y_ritmo_de_una_cancion_entera() = runBlocking {
+        val waves = WaveformReader(appContext, Library.get(appContext))
+        val t = runBlocking { Py.resolve(video).tracks[0] }
+        val w = waves.read(t)
+        assertEquals(213.0, w.duration, 2.0)
+        assertEquals(113.0, w.bpm, 1.5)
+        assertTrue(waves.read(t) === w)
+        waves.release()
+    }
+
+    @Test fun una_playlist_de_spotify_se_lee_para_sincronizarla() = runBlocking {
+        val col = Py.spotifyPlaylist("playlist:37i9dQZF1DXcBWIGoYBM5M", 0, false)!!
+        assertTrue(col.tracks.size >= 40 && col.tracks.all { it.spotifyUri != null })
+        assertNull(Py.spotifyPlaylist("playlist:0000000000000000000000", 0, false))
     }
 
     @Test fun radio_con_canciones_parecidas() = runBlocking {

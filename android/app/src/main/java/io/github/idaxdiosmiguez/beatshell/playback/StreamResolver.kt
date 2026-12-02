@@ -2,6 +2,7 @@ package io.github.idaxdiosmiguez.beatshell.playback
 
 import android.net.Uri
 import android.util.Log
+import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
@@ -46,7 +47,6 @@ class StreamResolver(private val library: Library) : ResolvingDataSource.Resolve
     // Stream usado por cada entrada de la cola: al buscar dentro de la canción hay que seguir
     // pidiendo el mismo archivo (los bytes de otro formato no casarían).
     private val pinned = ConcurrentHashMap<String, StreamInfo>()
-    private val hq = ConcurrentHashMap<String, StreamInfo>()
     private val localPinned = ConcurrentHashMap<String, String>()
     private val pending = ConcurrentHashMap<String, Future<*>>()
     private val matching = ConcurrentHashMap<String, Any>()
@@ -83,9 +83,12 @@ class StreamResolver(private val library: Library) : ResolvingDataSource.Resolve
         } catch (e: Exception) {
             throw ResolveException(e.message ?: "No se pudo abrir la canción")
         }
+        // Sin «Range», YouTube manda el audio a cuentagotas (poco más rápido de lo que suena). ExoPlayer
+        // no lo pone al pedir una canción desde el principio.
+        val range = if (dataSpec.position == 0L && dataSpec.length == C.LENGTH_UNSET.toLong()) mapOf("Range" to "bytes=0-") else emptyMap()
         return dataSpec.buildUpon()
             .setUri(Uri.parse(stream.url))
-            .setHttpRequestHeaders(dataSpec.httpRequestHeaders + stream.headers)
+            .setHttpRequestHeaders(dataSpec.httpRequestHeaders + stream.headers + range)
             .build()
     }
 
@@ -224,5 +227,7 @@ class StreamResolver(private val library: Library) : ResolvingDataSource.Resolve
 
     companion object {
         private const val TAG = "StreamResolver"
+        // Lo comparten el reproductor y el editor de transiciones: YouTube se pregunta una vez por canción.
+        private val hq = ConcurrentHashMap<String, StreamInfo>()
     }
 }

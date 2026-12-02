@@ -111,7 +111,7 @@ class PlaybackService : MediaSessionService() {
             .build()
         player.addListener(PlayerEvents())
         // El segundo reproductor (el del fundido) solo existe si se usa el modo DJ.
-        dj = DjMixer(player, sound, tailSound, { builder(tailSound, focus = false).build() }, ::addRadio)
+        dj = DjMixer(player, sound, tailSound, { builder(tailSound, focus = false).build() }, ::addRadio, library::transition)
         scope.launch {
             library.sound.collect { s ->
                 sound.apply(s)

@@ -151,6 +151,13 @@ object Py {
     suspend fun importSpotifyPlaylists(lists: List<SpotifyListRef>, progress: PyProgress): SpotifyImport =
         importResult(call("import_spotify_playlists", JSONArray(lists.map { JSONArray(listOf(it.ref, it.name)) }).toString(), progress))
 
+    /**
+     * Cómo está ahora una playlist de Spotify ([have]: canciones que tenía la última vez), para sincronizar la
+     * copia. null: ya no se puede leer. Las portadas tardan más: solo hacen falta al aplicar los cambios.
+     */
+    suspend fun spotifyPlaylist(ref: String, have: Int, covers: Boolean): Collection? =
+        call("spotify_playlist", ref, have, covers).takeIf { it != "null" }?.let { Collection.fromJson(it) }
+
     private fun importResult(json: String): SpotifyImport {
         val o = JSONObject(json)
         val cols = o.getJSONArray("collections")

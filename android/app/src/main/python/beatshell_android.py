@@ -337,6 +337,18 @@ def import_spotify_playlists(refs_json: str, progress: Any = None) -> str:
     return _import_result(res)
 
 
+@_network
+def spotify_playlist(ref: str, have: int = 0, covers: bool = False) -> str:
+    """Una playlist tal como está ahora en Spotify, para sincronizar la copia. null: ya no se puede leer."""
+    _install_stubs()
+    from BeatShell.sources import spotify
+
+    try:
+        return json.dumps(_collection(spotify.current(ref, have, covers=covers)))
+    except spotify.NotFound:
+        return "null"
+
+
 def _import_result(res: Any) -> str:
     prof = res.profile
     return json.dumps({

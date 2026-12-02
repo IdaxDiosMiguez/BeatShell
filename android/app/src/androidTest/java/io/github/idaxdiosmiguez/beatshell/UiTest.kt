@@ -29,8 +29,13 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
+import io.github.idaxdiosmiguez.beatshell.core.Collection
 import io.github.idaxdiosmiguez.beatshell.core.Library
+import io.github.idaxdiosmiguez.beatshell.core.MixStyle
+import io.github.idaxdiosmiguez.beatshell.core.SharedPlaylist
+import io.github.idaxdiosmiguez.beatshell.core.SyncMode
 import io.github.idaxdiosmiguez.beatshell.core.Track
+import io.github.idaxdiosmiguez.beatshell.core.Transition
 import io.github.idaxdiosmiguez.beatshell.ui.AppActivity
 import io.github.idaxdiosmiguez.beatshell.ui.AppPalette
 import org.junit.Assert.assertEquals
@@ -212,14 +217,14 @@ class UiTest {
         button("Ajustes").performClick()
         waitText("Arranque instantáneo")
         fun switch(t: String) = rule.onNode(isToggleable() and hasText(t))
-        switch("Arranque instantáneo").assertIsOn().performClick().assertIsOff()
+        switch("Arranque instantáneo").performScrollTo().assertIsOn().performClick().assertIsOff()
         assertEquals(false, lib.fastStart)
-        switch("Reducir transparencia").assertIsOff().performClick().assertIsOn()
+        switch("Reducir transparencia").assertIsOff().performSemanticsAction(SemanticsActions.OnClick).assertIsOn()
         assertTrue(lib.reduceGlass.value)
         // Sin cristal se sigue pudiendo usar todo.
         back()
         desc("Más opciones").performClick()
-        button("Importar playlists.json").assertIsDisplayed()
+        button("Importar archivo de playlists").assertIsDisplayed()
     }
 
     @Test fun ecualizador_y_modo_dj_desde_el_reproductor_y_ajustes() {
@@ -399,5 +404,92 @@ class UiTest {
         rule.waitUntil("lista leída", 10_000) { rule.onAllNodesWithText("Leyendo", substring = true).fetchSemanticsNodes().isEmpty() }
         desc("Atrás").performClick()
         waitText("Playlists")
+    }
+
+    // ------------------------------------------------------------------ transiciones y sincronización
+    private fun count(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().size
+    private fun waitGone(text: String) = rule.waitUntil("sin «$text»", 10_000) { count(text) == 0 }
+
+    @Test fun editar_transiciones_solo_con_el_ajuste_encendido() {
+        val p = lib.create("Sesión", listOf(beatTrack("Uno", 120.0), beatTrack("Dos", 122.0), beatTrack("Tres", 124.0)))
+        tab("Biblioteca").performClick()
+        button("Sesión").performScrollTo().performClick()
+        waitText("Reproducir")
+        assertEquals(0, count("Transiciones"))
+        back()
+        button("Ajustes").performScrollTo().performClick()
+        rule.onNode(hasText("Transiciones personalizadas") and isToggleable()).performScrollTo().performClick().assertIsOn()
+        back()
+        button("Sesión").performScrollTo().performClick()
+        button("Transiciones").performClick()
+        waitText("Sin transiciones")
+        rule.onAllNodesWithText("Añadir transición")[0].performClick()
+        waitText("Igualar el ritmo")  // leídas las dos canciones, la primera propuesta va con los golpes cuadrados
+        var t = lib.playlist(p.id)!!.transitions.single()
+        assertTrue("$t", t.sync && t.beat in 0.49..0.51)
+        rule.onNode(hasText("Filtro") and hasClickAction()).performScrollTo().performClick()
+        desc("Entra un poco después").performClick()
+        desc("Duración").performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
+        rule.waitUntil("guardada", 5_000) { lib.playlist(p.id)!!.transitions.single().let { it.style == MixStyle.FILTER && it.start > t.start && it.seconds > 12 } }
+        t = lib.playlist(p.id)!!.transitions.single()
+        desc("Transición siguiente").performClick()
+        waitText("2 de 2")
+        waitText("Añadir transición")
+        back()
+        waitText("Filtro · ")
+        button("Mezclar todas").performScrollTo().performClick()
+        rule.waitUntil("todas", 20_000) { lib.playlist(p.id)!!.transitions.size == 2 }
+        assertTrue("la hecha a mano no se toca", t in lib.playlist(p.id)!!.transitions)
+        waitText("2 de 2 transiciones")
+        rule.onAllNodes(hasText("Filtro · ", substring = true) and hasClickAction())[0].performClick()
+        waitText("Escuchar")
+        button("Escuchar").performScrollTo().performClick()
+        rule.waitUntil("se oye", 10_000) { rule.onAllNodes(hasText("Parar") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+        desc("Quitar transición").performScrollTo().performClick()
+        rule.waitUntil("quitada", 5_000) { lib.playlist(p.id)!!.transitions.size == 1 }
+    }
+
+    @Test fun abrir_una_playlist_compartida_con_sus_transiciones() {
+        val tracks = listOf(Track("Uno", "G", source = "spotify", spotifyUri = "spotify:track:1"), Track("Dos", "G", source = "spotify", spotifyUri = "spotify:track:2"))
+        val mix = Transition("s:1", "s:2", MixStyle.ECHO, seconds = 5.0)
+        val dir = java.io.File(appContext.cacheDir, "shared").apply { mkdirs() }
+        val f = java.io.File(dir, "De un amigo.beatshell.json")
+        f.writeText(SharedPlaylist("De un amigo", tracks, listOf(mix)).toJson().toString())
+        val uri = androidx.core.content.FileProvider.getUriForFile(appContext, "${appContext.packageName}.files", f)
+        val launch = rule.activity.intent
+        fun open() = rule.activity.startActivity(Intent(rule.activity, AppActivity::class.java).setAction(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/json").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        open()
+        waitText("Reproducir")  // se abre la playlist
+        val p = lib.playlists.value.single()
+        assertEquals("De un amigo", p.name)
+        assertEquals(listOf(mix), p.transitions)
+        open()  // otra vez: ya la tienes
+        waitText("Ya tenías")
+        assertEquals(1, lib.playlists.value.size)
+        rule.activity.intent = launch
+    }
+
+    @Test fun playlist_sincronizada_avisa_de_los_cambios_y_se_puede_dejar() {
+        fun col(songs: String) = Collection("Semanal", songs.map { Track("Canción $it", "G", source = "spotify", spotifyUri = "spotify:track:$it") },
+            "playlist", "spotify", url = "https://open.spotify.com/playlist/beatshellprueba")
+        lib.importCollections(listOf(col("ABC")), SyncMode.ASK)
+        val id = lib.playlists.value.single().id
+        tab("Biblioteca").performClick()
+        button("Semanal").performScrollTo().performClick()
+        waitText("Sincronizada")
+        assertEquals(0, count("Ha cambiado en Spotify"))
+        lib.checkSync(id, col("ACDE"))
+        waitText("Ha cambiado en Spotify")
+        waitText("2 nuevas y 1 menos")
+        button("Actualizar").assertIsDisplayed()
+        lib.applySync(id, col("ACDE"))  // lo que hace el botón cuando Spotify contesta
+        waitGone("Ha cambiado en Spotify")
+        waitText("Canción E")
+        button("Sincronizada").performClick()
+        waitText("Sincronizar con Spotify")
+        button("No sincronizar").performClick()
+        rule.waitUntil("suelta", 5_000) { lib.playlist(id)!!.sync == null }
+        assertEquals(4, lib.playlist(id)!!.tracks.size)
     }
 }
