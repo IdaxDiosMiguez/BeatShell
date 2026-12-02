@@ -125,9 +125,9 @@ Al copiar playlists de un perfil, elige **Mantener sincronizadas**: *No*, *Avisa
 cambiar después con el botón *Sincronizar* de la playlist.
 
 BeatShell mira si han cambiado al abrirse, al conectarse a una red, al volver a la app y cada media hora
-mientras está abierto. Lo que añadas tú a la playlist se queda, igual que tus descargas. Con playlists de más de 100
-canciones hacen falta las credenciales de la API (en Ajustes): sin ellas Spotify solo enseña las 100 primeras
-y, para no borrarte el resto, no se toca nada.
+mientras está abierto. Lo que añadas tú a la playlist se queda, igual que tus descargas. De las playlists de más de 100
+canciones, Spotify solo enseña las 100 primeras si no pones las credenciales de la API (en Ajustes): se copian y se
+sincronizan esas. Una que ya tengas con más no se recorta.
 
 ## Atajos
 
