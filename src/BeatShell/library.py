@@ -13,6 +13,8 @@ from typing import Callable, Iterable
 
 from .config import DATA_DIR, read_json, write_json_atomic
 from .models import LOCAL, Track
+from .sync import Change, Sync, compare, merge, playlist_ref
+from .transitions import Shared, Transition, find, read_all, song_id
 
 AUDIO_EXTS = {
     ".mp3", ".flac", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".wma",
@@ -266,6 +268,8 @@ class Playlist:
     artist: str = ""  # para álbumes
     thumb: str | None = None
     custom_thumb: str | None = None  # foto elegida por ti (archivo); manda sobre `thumb`
+    transitions: list[Transition] = field(default_factory=list)  # entre pares de canciones
+    sync: Sync | None = None  # si se mantiene igual que la de Spotify
 
     @property
     def image(self) -> str | None:
@@ -276,6 +280,10 @@ class Playlist:
             if os.path.exists(path):
                 return path
         return self.thumb
+
+    @property
+    def syncable(self) -> bool:
+        return self.kind == PLAYLIST and playlist_ref(self.source_url) is not None
 
     @property
     def duration(self) -> float:
@@ -302,6 +310,8 @@ class PlaylistStore:
                     parent=p.get("parent"), artist=p.get("artist", ""), thumb=p.get("thumb"),
                     custom_thumb=p.get("custom_thumb"),
                     tracks=[Track.from_dict(t) for t in p.get("tracks", [])],
+                    transitions=read_all(p.get("transitions")),
+                    sync=Sync.from_dict(p.get("sync")),
                 ))
             except (KeyError, TypeError):
                 continue
@@ -313,7 +323,9 @@ class PlaylistStore:
                 {"name": p.name, "id": p.id, "created": p.created, "source_url": p.source_url,
                  "kind": p.kind, "parent": p.parent, "artist": p.artist, "thumb": p.thumb,
                  "custom_thumb": p.custom_thumb,
-                 "tracks": [t.to_dict() for t in p.tracks]}
+                 "tracks": [{k: v for k, v in t.to_dict().items() if k != "mix"} for t in p.tracks],
+                 **({"transitions": [t.to_dict() for t in p.transitions]} if p.transitions else {}),
+                 **({"sync": p.sync.to_dict()} if p.sync else {})}
                 for p in self.items
             ])
 
@@ -385,13 +397,14 @@ class PlaylistStore:
 
     def import_collections(self, cols: Iterable, parent: str | None = None,
                            folder: str | None = None, folder_url: str | None = None,
-                           folder_thumb: str | None = None,
+                           folder_thumb: str | None = None, sync: str | None = None,
                            ) -> tuple[Playlist | None, int, int]:
         """Guarda playlists/álbumes importados (objetos `Collection`).
 
         Si una ya estaba (mismo enlace), se actualizan sus canciones en vez de duplicarla; las
         que ya se habían descargado siguen usando el archivo. Con `folder`, todo va dentro de
-        esa carpeta (la misma si ya se importó antes desde `folder_url`).
+        esa carpeta (la misma si ya se importó antes desde `folder_url`). `sync` es el modo de
+        sincronización con Spotify que se les pone (None: el que tuvieran).
         Devuelve (carpeta o el elemento si solo hay uno, nuevas, actualizadas).
         """
         box = None
@@ -413,6 +426,9 @@ class PlaylistStore:
                              artist=col.owner, thumb=col.thumb)  # en playlists: su autor
                 self.items.append(p)
                 created += 1
+            elif p.sync:  # conserva lo que has añadido tú
+                self._apply(p, col)
+                updated += 1
             else:
                 # `key` cambia al tener archivo: se compara por el enlace de origen.
                 def ident(t: Track) -> str:
@@ -426,6 +442,8 @@ class PlaylistStore:
                 p.thumb = col.thumb or p.thumb
                 p.artist = col.owner or p.artist
                 updated += 1
+            if sync is not None and p.syncable:
+                p.sync = self._synced(col, sync) if sync else None
             last = p
         self.save()
         return (box or last), created, updated
@@ -500,6 +518,92 @@ class PlaylistStore:
         p.tracks.insert(j, p.tracks.pop(index))
         self.save()
         return j
+
+    # ------------------------------------------------------------- transiciones
+    def transition(self, a: Track | None, b: Track | None) -> Transition | None:
+        """La transición guardada entre dos canciones de la cola que vienen de la misma playlist."""
+        if a is None or b is None or not a.mix or a.mix != b.mix or not (p := self.get(a.mix)):
+            return None
+        return find(p.transitions, a, b)
+
+    def set_transitions(self, pid: str, items: Iterable[Transition]) -> None:
+        """Añade o cambia las de esos pares de canciones; las demás se quedan."""
+        if p := self.get(pid):
+            new = {(t.a, t.b): t for t in read_all([t.to_dict() for t in items])}  # ya redondeadas
+            p.transitions = [t for t in p.transitions if (t.a, t.b) not in new] + list(new.values())
+            self.save()
+
+    def clear_transitions(self, pid: str, pair: tuple[Track, Track] | None = None) -> None:
+        """Quita la de un par de canciones o, sin `pair`, todas."""
+        if p := self.get(pid):
+            key = tuple(song_id(t) for t in pair) if pair else None
+            p.transitions = [t for t in p.transitions if key and (t.a, t.b) != key]
+            self.save()
+
+    def add_shared(self, s: Shared) -> tuple[Playlist, bool]:
+        """Guarda una playlist que te han compartido. Si ya la tienes igual, devuelve esa y False."""
+        for p in self.items:
+            if (p.kind == s.kind and [song_id(t) for t in p.tracks] == [song_id(t) for t in s.tracks]
+                    and set(p.transitions) == set(s.transitions)):
+                return p, False
+        p = self.create(s.name, s.tracks, kind=s.kind, artist=s.artist, thumb=s.thumb,
+                        source_url=None if self.by_url(s.source_url) else s.source_url)
+        p.transitions = list(s.transitions)
+        self.save()
+        return p, True
+
+    # ------------------------------------------------------------- sincronizar con Spotify
+    @staticmethod
+    def _synced(col, mode: str) -> Sync:  # noqa: ANN001
+        return Sync(mode, [song_id(t) for t in col.tracks], col.name, time.time())
+
+    def set_sync(self, pid: str, mode: str) -> None:
+        """'' deja de sincronizarla. Al activarlo en una que ya tenías, se parte de lo que hay en ella."""
+        p = self.get(pid)
+        if p is None or not p.syncable:
+            return
+        if not mode:
+            p.sync = None
+        elif p.sync:
+            p.sync.mode = mode
+        else:
+            p.sync = Sync(mode, [song_id(t) for t in p.tracks if t.spotify_uri], p.name)
+        self.save()
+
+    def check_sync(self, pid: str, col) -> Change:  # noqa: ANN001
+        """Apunta lo que ha cambiado en Spotify respecto a lo que hay aquí, sin tocar la playlist."""
+        p = self.get(pid)
+        if p is None or p.sync is None:
+            return Change()
+        p.sync.pending = compare(p.sync.ids, [song_id(t) for t in col.tracks])
+        p.sync.checked, p.sync.gone = time.time(), False
+        self.save()
+        return p.sync.pending
+
+    def sync_gone(self, pid: str) -> None:
+        if (p := self.get(pid)) and p.sync:
+            p.sync.checked, p.sync.gone = time.time(), True
+            self.save()
+
+    def apply_sync(self, pid: str, col) -> Change:  # noqa: ANN001
+        """Deja la playlist como está en Spotify. Devuelve lo que ha cambiado."""
+        p = self.get(pid)
+        if p is None or p.sync is None:
+            return Change()
+        change = self._apply(p, col)
+        self.save()
+        return change
+
+    def _apply(self, p: Playlist, col) -> Change:  # noqa: ANN001
+        ids = [song_id(t) for t in col.tracks]
+        change = compare(p.sync.ids, ids)
+        p.tracks = merge(p.tracks, p.sync.ids, col.tracks)
+        if p.sync.name and p.name == p.sync.name != col.name and col.name.strip():
+            p.name = self.unique_name(col.name.strip(), p.kind)
+        p.thumb = col.thumb or p.thumb
+        p.artist = col.owner or p.artist
+        p.sync = self._synced(col, p.sync.mode)
+        return change
 
     def link_local(self, key: str, path: str) -> None:
         """Tras descargar una canción, los elementos que la contienen pasan a usar el MP3."""

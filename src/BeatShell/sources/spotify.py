@@ -82,7 +82,10 @@ def _from_embed(kind: str, sid: str) -> Collection:
     if not m:
         raise SpotifyError("Spotify cambió su página; configura credenciales de API")
     try:
-        ent = json.loads(m.group(1))["props"]["pageProps"]["state"]["data"]["entity"]
+        page = json.loads(m.group(1))["props"]["pageProps"]
+        if page.get("status") == 404:  # borrada o privada: la página llega igual, pero sin nada
+            raise NotFound("Spotify no encuentra ese enlace (¿es privado?)")
+        ent = page["state"]["data"]["entity"]
     except (KeyError, ValueError, TypeError):
         raise SpotifyError("No se pudo leer el contenido de Spotify") from None
 
@@ -212,6 +215,21 @@ def fetch(ref: str, client_id: str = "", secret: str = "") -> Collection:
         except SpotifyError:
             pass  # p. ej. playlists editoriales bloqueadas en la API → probamos el embed
     return _from_embed(kind, sid)
+
+
+def current(ref: str, have: int = 0, client_id: str = "", secret: str = "", covers: bool = False) -> Collection:
+    """Cómo está ahora una playlist, para mantener igual la copia. `have`: canciones que tenía la última vez.
+
+    Nunca devuelve una lista que no se pueda comparar: ni vacía por un fallo, ni cortada por el
+    límite de la página pública (parecería que se han borrado las demás)."""
+    col = fetch(ref, client_id, secret)
+    if not col.tracks and have > 1:
+        raise SpotifyError("Spotify ha devuelto la playlist vacía")
+    if len(col.tracks) == EMBED_LIMIT < have:
+        raise SpotifyError(f"Sin credenciales de API, Spotify solo deja leer {EMBED_LIMIT} canciones")
+    if covers:
+        fill_covers(col.tracks)
+    return col
 
 
 # ------------------------------------------------------------------ perfiles
