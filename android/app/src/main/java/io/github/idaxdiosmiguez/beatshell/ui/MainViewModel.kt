@@ -1,6 +1,11 @@
 package io.github.idaxdiosmiguez.beatshell.ui
 
 import android.app.Application
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import androidx.annotation.OptIn
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -110,7 +115,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _search.value = SearchUi(loading = true, loadingText = "Buscando a «$name»…", peopleName = name)
         searchJob = viewModelScope.launch {
             try {
-                _search.value = SearchUi(people = Py.findSpotifyUsers(name), peopleName = name)
+                _search.value = SearchUi(people = Py.findSpotifyUsers(name, library.spotifyProfiles), peopleName = name)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -123,7 +128,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun pickPerson(page: SpotifyUserPage) {
         if (page.playlists.isEmpty()) { toast("«${page.name}» no tiene playlists públicas"); return }
         selected.value = emptySet()
+        library.rememberSpotifyProfile(page.id, page.name)
         _search.value = _search.value.copy(profile = page)
+    }
+
+    /** Desde cuándo se espera el enlace del perfil que se está buscando en Spotify (0 = no se espera). */
+    private var waitingSince = 0L
+    private var clipBefore = ""
+
+    /**
+     * Busca a esa persona en Spotify, que solo encuentra perfiles con la sesión iniciada: en su app o,
+     * si no está, en la web. Al volver con el enlace copiado, [takeCopiedProfile] lo abre solo.
+     */
+    fun searchInSpotify(context: Context, name: String) {
+        val q = Uri.encode(name)
+        val app = Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:$q")).setPackage("com.spotify.music")
+        // Al navegador: BeatShell también abre enlaces de open.spotify.com y podría quedárselo.
+        val web = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER)
+            .setData(Uri.parse("https://open.spotify.com/search/$q/users"))
+        clipBefore = if (Build.VERSION.SDK_INT < 26) clipboardText(context) else ""
+        waitingSince = System.currentTimeMillis()
+        if (listOf(app, web).none { runCatching { context.startActivity(it) }.isSuccess }) {
+            waitingSince = 0
+            toast("No hay ninguna app que abra Spotify")
+        }
+    }
+
+    /** Al volver a la app: si se ha copiado el enlace de un perfil mientras se buscaba, se abre. */
+    fun takeCopiedProfile(context: Context) {
+        if (waitingSince == 0L) return
+        val clips = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        // Solo se lee lo copiado después de salir; lo que hubiera antes en el portapapeles no se mira.
+        if (Build.VERSION.SDK_INT >= 26 && (clips.primaryClipDescription?.timestamp ?: 0) < waitingSince) return
+        val link = spotifyLinkIn(clipboardText(context).takeIf { it != clipBefore }.orEmpty()) ?: return
+        if (!isSpotifyProfile(link)) { toast("Ese enlace no es de un perfil: copia el de tu perfil"); return }
+        waitingSince = 0
+        openProfile(link)
     }
 
     /** Atrás en el buscador: del perfil elegido a la lista de perfiles y, si no, al principio. */
@@ -244,7 +284,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _search.value = SearchUi(loading = true, loadingText = "Buscando el perfil en Spotify…")
         searchJob = viewModelScope.launch {
             try {
-                _search.value = SearchUi(profile = Py.spotifyProfile(link))
+                val page = Py.spotifyProfile(link)
+                library.rememberSpotifyProfile(page.id, page.name)
+                _search.value = SearchUi(profile = page)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

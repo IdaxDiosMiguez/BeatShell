@@ -25,8 +25,8 @@ android {
         applicationId = "io.github.idaxdiosmiguez.beatshell"
         minSdk = 24
         targetSdk = 36
-        versionCode = (System.getenv("BEATSHELL_VERSION_CODE") ?: "5").toInt()
-        versionName = "0.5.0"
+        versionCode = (System.getenv("BEATSHELL_VERSION_CODE") ?: "6").toInt()
+        versionName = "0.5.1"
         ndk {
             // Teléfonos de 64 bits (casi todos) y emuladores x86_64.
             abiFilters += listOf("arm64-v8a", "x86_64")

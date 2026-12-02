@@ -48,7 +48,9 @@ Requisitos: Android 7.0 o superior en un teléfono de 64 bits (prácticamente to
   salen los perfiles que encajan con su foto y sus playlists, eliges el tuyo y marcas las que quieras
   añadir), o con un enlace en *Biblioteca → Importar de Spotify* (o compartiéndolo con BeatShell).
   Spotify no deja buscar personas sin iniciar sesión, así que se prueban las formas habituales de ese
-  nombre como usuario; si tu cuenta tiene un código aleatorio, usa el enlace de tu perfil.
+  nombre como usuario; si tu cuenta tiene un código aleatorio, *Buscar en Spotify*
+  abre su app con tu nombre ya escrito: toca tu perfil, *⋯ → Compartir → Copiar enlace* y, al volver,
+  BeatShell lo abre solo. Queda recordado en el teléfono, y desde entonces sales al escribir tu nombre.
   Con el enlace de una playlist o un álbum se guarda en la biblioteca; con el de un **perfil** también se
   eligen sus playlists (las 10 primeras: Spotify no enseña más sin cuenta). Se ven como en Spotify: portada,
   nombre y autor, y la portada del álbum en cada canción. Importar otra vez actualiza en vez de duplicar.

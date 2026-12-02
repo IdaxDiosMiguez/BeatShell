@@ -353,9 +353,31 @@ def username_guesses(name: str, limit: int = 10) -> list[str]:
     return [u for u in dict.fromkeys(out) if 2 <= len(u) <= 64][:limit]
 
 
-def find_users(name: str) -> list[Profile]:
+def known_matches(name: str, known: dict[str, str]) -> dict[str, float]:
+    """De los perfiles ya abiertos ({id: nombre}), los que se parecen al nombre; perdona erratas."""
+    from difflib import SequenceMatcher
+
+    want = "".join(_plain(name).split()).lstrip("@")
+    out = {}
+    for uid, shown in known.items():
+        have = "".join(_plain(shown).split())
+        ratio = SequenceMatcher(None, want, have).ratio()
+        if want and have and (ratio >= 0.7 or (len(want) > 2 and want in have)):
+            out[uid] = ratio
+    return out
+
+
+def search_link(name: str, app: bool = False) -> str:
+    """Enlace para buscar a una persona en Spotify, con la sesión de quien lo abre."""
+    q = urllib.parse.quote(" ".join(name.split()).lstrip("@"), safe="")
+    return f"spotify:search:{q}" if app else f"https://open.spotify.com/search/{q}/users"
+
+
+def find_users(name: str, known: dict[str, str] | None = None) -> list[Profile]:
     """Perfiles públicos que encajan con un nombre (o usuario), para reconocer el propio por la foto.
 
+    `known` son los que ya se abrieron por su enlace ({id: nombre}): así también salen por su nombre
+    las cuentas con un código al azar, que de otra forma solo encuentra Spotify con la sesión iniciada.
     Solo los de nombre visible parecido: primero los que tienen playlists, y de ellos los más parecidos."""
     from concurrent.futures import ThreadPoolExecutor
 
@@ -370,13 +392,14 @@ def find_users(name: str) -> list[Profile]:
             problems.append(exc)
             return None
 
-    guesses = username_guesses(name)
+    mine = known_matches(name, known or {})
+    guesses = list(dict.fromkeys([*sorted(mine, key=lambda u: -mine[u])[:5], *username_guesses(name)]))
     with ThreadPoolExecutor(max_workers=4) as pool:
         found = [p for p in pool.map(look, guesses) if p is not None]
     if not found and problems:
         raise problems[0]  # sin red o limitando: no es que no exista
     name = name.strip().lstrip("@")
-    like = {p.id: _likeness(name, p) for p in found}
+    like = {p.id: max(_likeness(name, p), 1 + mine.get(p.id, -1)) for p in found}
     rank = {uid: i for i, uid in enumerate(guesses)}
     return sorted((p for p in found if like[p.id] > 0),
                   key=lambda p: (not p.playlists, -like[p.id], p.thumb is None, rank[p.id]))

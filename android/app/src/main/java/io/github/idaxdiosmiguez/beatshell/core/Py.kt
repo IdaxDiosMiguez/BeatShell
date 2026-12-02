@@ -120,8 +120,8 @@ object Py {
     suspend fun spotifyProfile(link: String): SpotifyUserPage = userPage(JSONObject(call("spotify_profile", link)))
 
     /** Perfiles de Spotify que encajan con un nombre visible; los más probables, primero. */
-    suspend fun findSpotifyUsers(name: String): List<SpotifyUserPage> =
-        JSONArray(call("find_users", name)).let { a -> (0 until a.length()).map { userPage(a.getJSONObject(it)) } }
+    suspend fun findSpotifyUsers(name: String, known: Map<String, String> = emptyMap()): List<SpotifyUserPage> =
+        JSONArray(call("find_users", name, JSONObject(known).toString())).let { a -> (0 until a.length()).map { userPage(a.getJSONObject(it)) } }
 
     private fun userPage(o: JSONObject): SpotifyUserPage {
         val a = o.getJSONArray("playlists")

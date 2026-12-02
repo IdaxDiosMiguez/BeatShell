@@ -12,6 +12,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -179,7 +181,7 @@ private fun screenPadding(extra: Dp = 0.dp): PaddingValues {
     return PaddingValues(p.calculateLeftPadding(dir), p.calculateTopPadding() + extra, p.calculateRightPadding(dir), p.calculateBottomPadding())
 }
 
-private fun clipboardText(context: Context): String =
+internal fun clipboardText(context: Context): String =
     (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
         .primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
 
@@ -319,13 +321,14 @@ private fun Avatar(p: SpotifyUserPage, size: Dp) {
 }
 
 /** Perfiles que encajan con un nombre: se reconoce el propio por la foto y las portadas. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PeopleView(vm: MainViewModel, name: String, people: List<SpotifyUserPage>, pad: PaddingValues, onPaste: () -> Unit) {
     val c = LocalBs.current
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, horizontalAlignment = Alignment.CenterHorizontally) {
         item(key = "header") {
-            PageHeader(if (people.isEmpty()) "No te encuentro" else "¿Cuál eres?",
-                if (people.isEmpty()) "Ningún perfil encaja con «$name»" else "Perfiles que encajan con «$name»", Modifier.widthIn(max = 720.dp))
+            PageHeader(if (people.isEmpty()) "Búscate en Spotify" else "¿Cuál eres?",
+                if (people.isEmpty()) "No encuentro a «$name» desde aquí" else "Perfiles que encajan con «$name»", Modifier.widthIn(max = 720.dp))
         }
         items(people, key = { it.id }) { p ->
             val n = maxOf(p.total, p.playlists.size)
@@ -357,14 +360,30 @@ private fun PeopleView(vm: MainViewModel, name: String, people: List<SpotifyUser
             }
         }
         item(key = "link") {
-            Column(Modifier.widthIn(max = 480.dp).padding(horizontal = 28.dp, vertical = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text((if (people.isEmpty()) "Spotify no deja buscar personas sin iniciar sesión, y hay cuentas que no se pueden encontrar por el nombre. " else "¿No estás? ") +
-                    "Con el enlace de tu perfil sale seguro: en Spotify, abre tu perfil y pulsa ⋯ → Compartir → Copiar enlace.",
-                    color = c.muted, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(14.dp))
-                PillButton("Pegar enlace", primary = people.isEmpty(), icon = Icons.Rounded.Link, onClick = onPaste)
+            val context = LocalContext.current
+            Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).frost(RoundedCornerShape(26.dp)).padding(20.dp)) {
+                Text(if (people.isEmpty()) "Spotify solo enseña los perfiles con la sesión iniciada" else "¿No estás? Búscate en Spotify",
+                    color = c.text, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(12.dp))
+                Step(1, "Abre Spotify con el botón de abajo y toca tu perfil.")
+                Step(2, "Pulsa ⋯ → Compartir → Copiar enlace.")
+                Step(3, "Vuelve aquí: tus playlists se abren solas. La próxima vez saldrás al escribir tu nombre.")
+                Spacer(Modifier.height(10.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PillButton("Buscar en Spotify", primary = people.isEmpty(), icon = Icons.Rounded.PersonSearch) { vm.searchInSpotify(context, name) }
+                    PillButton("Pegar enlace", icon = Icons.Rounded.Link, onClick = onPaste)
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun Step(n: Int, text: String) {
+    val c = LocalBs.current
+    Row(Modifier.padding(vertical = 5.dp)) {
+        Text("$n", color = c.accent, fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(22.dp))
+        Text(text, color = c.muted, fontSize = 15.sp, lineHeight = 21.sp)
     }
 }
 

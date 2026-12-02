@@ -3,6 +3,7 @@ package io.github.idaxdiosmiguez.beatshell.core
 import android.content.ContentUris
 import android.content.Context
 import android.provider.MediaStore
+import androidx.annotation.VisibleForTesting
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
@@ -130,6 +131,18 @@ class Library private constructor(private val context: Context) {
         _palette.value = id
         prefs.edit { putString("palette", id) }
     }
+
+    /** Perfiles de Spotify ya abiertos (id → nombre): los que llevan un código solo se encuentran así. */
+    val spotifyProfiles: Map<String, String>
+        get() = runCatching { JSONObject(prefs.getString("spotify_profiles", null) ?: "{}") }.getOrDefault(JSONObject())
+            .let { o -> o.keys().asSequence().associateWith { o.getString(it) } }
+
+    fun rememberSpotifyProfile(id: String, name: String) {
+        val all = (spotifyProfiles - id).entries.toList().takeLast(19).associate { it.key to it.value } + (id to name)
+        prefs.edit { putString("spotify_profiles", JSONObject(all).toString()) }
+    }
+
+    @VisibleForTesting fun forgetSpotifyProfiles() = prefs.edit { remove("spotify_profiles") }
 
     private val _sound = MutableStateFlow(SoundSettings.fromJson(prefs.getString("sound", null)))
 

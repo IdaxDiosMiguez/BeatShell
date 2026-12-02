@@ -94,6 +94,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -224,6 +225,10 @@ fun App(vm: MainViewModel, intents: MutableStateFlow<Intent?>) {
             libPage = if (id.isEmpty()) LibPage.Home else LibPage.Saved(id)
         }
     }
+
+    // Al volver de Spotify con el enlace del perfil copiado (el portapapeles solo se lee con el foco).
+    val focused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(focused) { if (focused) vm.takeCopiedProfile(context) }
 
     LaunchedEffect(Unit) { vm.showSearch.collect { tab = Tab.SEARCH; expanded = false } }
 
