@@ -4,7 +4,7 @@ import unittest
 from unittest import mock
 
 from BeatShell.sources import spotify
-from BeatShell.sources.spotify import NotFound, Profile, SpotifyError, find_users, username_guesses
+from BeatShell.sources.spotify import NotFound, Profile, SpotifyError, find_users, full_link, username_guesses
 
 
 class Guesses(unittest.TestCase):
@@ -24,14 +24,14 @@ class Guesses(unittest.TestCase):
 
 
 class Find(unittest.TestCase):
-    def find(self, name, pages, known=None):
+    def find(self, name, pages, known=None, found=()):
         def page(uid):
             r = pages.get(uid, NotFound("404"))
             if isinstance(r, Exception):
                 raise r
             return r
         with mock.patch.object(spotify, "_profile_page", side_effect=page):
-            return [p.id for p in find_users(name, known)]
+            return [p.id for p in find_users(name, known, found)]
 
     def test_order(self):
         def prof(uid, name, n):
@@ -52,6 +52,21 @@ class Find(unittest.TestCase):
         self.assertEqual(self.find("lolamar_", pages, known), [uid, "lolamar_"])
         self.assertEqual(self.find("@LolaMr_", pages, known), [uid])  # con una errata también
         self.assertEqual(self.find("lo", pages, known), [])
+
+    def test_what_spotify_finds_is_always_shown(self):
+        uid = "31qqwweerrttyyuuiiooppaassdd"
+        pages = {uid: Profile(uid, "Nombre Cualquiera", [("playlist:1", "x")], 1), "lola": Profile("lola", "Lola", [("playlist:2", "y")], 1)}
+        self.assertEqual(self.find("Lola", pages), ["lola"])
+        self.assertEqual(self.find("Lola", pages, found=[uid]), ["lola", uid])
+
+    def test_short_links(self):
+        page = b'<a href="https://open.spotify.com/user/31abc?si=1&amp;x=2">'
+        with mock.patch("BeatShell.sources.spotify._get", return_value=page) as get:
+            self.assertEqual(full_link("Mira https://spotify.link/aBc1 ya"), "https://open.spotify.com/user/31abc")
+            get.assert_called_once_with("https://spotify.link/aBc1")
+            self.assertEqual(full_link("https://open.spotify.com/user/x"), "https://open.spotify.com/user/x")
+        with mock.patch("BeatShell.sources.spotify._get", return_value=b""), self.assertRaises(SpotifyError):
+            full_link("https://spotify.app.link/aBc1")
 
     def test_search_link(self):
         self.assertEqual(spotify.search_link(" @Lola  Marín/x"), "https://open.spotify.com/search/Lola%20Mar%C3%ADn%2Fx/users")

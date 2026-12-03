@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.Intent
 import android.os.Build
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -18,12 +20,14 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.semantics.SemanticsActions
@@ -309,12 +313,12 @@ class UiTest {
         waitText("Escribe tu nombre de Spotify")
         field.performTextReplacement("Spotify España")  // el nombre que se ve, no el usuario
         field.performImeAction()
-        rule.waitUntil("perfiles", 60_000) { rule.onAllNodesWithText("¿Cuál eres?").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil("perfiles", 60_000) { rule.onAllNodesWithText("¿Cuál es?").fetchSemanticsNodes().isNotEmpty() }
         val me = hasText("@spotifyespaña") and hasClickAction()
         rule.onNode(me).performClick()
         waitText("Elige las playlists")
         button("No soy yo").performClick()  // vuelve a la lista de perfiles sin buscar otra vez
-        waitText("¿Cuál eres?")
+        waitText("¿Cuál es?")
         rule.onNode(me).performClick()
         rule.waitUntil("perfil", 60_000) { rule.onAllNodesWithText("Elige las playlists", substring = true).fetchSemanticsNodes().isNotEmpty() }
         assertTrue(rule.onAllNodes(hasText("Añadir", substring = true) and hasClickAction()).fetchSemanticsNodes().isEmpty())  // aún no hay nada marcado
@@ -331,8 +335,12 @@ class UiTest {
         waitText("Ya está en tu biblioteca")
         rule.onNode(hasSetTextAction()).performTextReplacement("noexisteesteusuario99881")
         rule.onNode(hasSetTextAction()).performImeAction()
-        rule.waitUntil("nadie", 60_000) { rule.onAllNodesWithText("Búscate en Spotify").fetchSemanticsNodes().isNotEmpty() }
-        button("Pegar enlace").assertIsDisplayed()
+        rule.waitUntil("nadie", 60_000) { rule.onAllNodesWithText("Falta un paso").fetchSemanticsNodes().isNotEmpty() }
+        button("Pegar enlace").performScrollTo().assertIsDisplayed()
+        button("Entrar y buscar").performScrollTo().performClick()
+        waitText("Entra en Spotify")
+        desc("Cerrar").performClick()
+        waitText("Falta un paso")
     }
 
     @Test fun volver_de_spotify_con_el_enlace_copiado_abre_el_perfil() {
@@ -353,12 +361,12 @@ class UiTest {
             button("Perfil de Spotify").performClick()
             rule.onNode(hasSetTextAction()).performTextInput("noexiste99881 xq")
             rule.onNode(hasSetTextAction()).performImeAction()
-            rule.waitUntil("nadie", 60_000) { rule.onAllNodesWithText("Búscate en Spotify").fetchSemanticsNodes().isNotEmpty() }
-            button("Buscar en Spotify").performClick()
+            rule.waitUntil("nadie", 60_000) { rule.onAllNodesWithText("Falta un paso").fetchSemanticsNodes().isNotEmpty() }
+            button("Abrir Spotify").performScrollTo().performClick()
             rule.waitForIdle()
             assertEquals(1, monitor.hits)
             leaveAndBack()
-            button("Buscar en Spotify").assertIsDisplayed()
+            button("Abrir Spotify").performScrollTo().assertIsDisplayed()
             copy("Mírame en Spotify $link")
             leaveAndBack()
             rule.waitUntil("perfil", 60_000) { rule.onAllNodesWithText("Elige las playlists", substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -367,6 +375,23 @@ class UiTest {
             ins.removeMonitor(monitor)
             lib.forgetSpotifyProfiles()
         }
+    }
+
+    @Test fun el_teclado_no_se_queda_al_cambiar_de_pantalla() {
+        val field = rule.onNode(hasSetTextAction())
+        field.performClick().assertIsFocused()
+        field.performTextInput("estopa")
+        // Con el gesto de atrás se esconde el teclado, pero el cursor sigue en el buscador.
+        rule.runOnUiThread { rule.activity.window.run { androidx.core.view.WindowCompat.getInsetsController(this, decorView) }.hide(androidx.core.view.WindowInsetsCompat.Type.ime()) }
+        rule.waitUntil("pestañas", 10_000) { rule.onAllNodes(hasText("Cola") and isSelectable()).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(hasSetTextAction()).assertIsFocused()
+        tab("Cola").performClick()
+        tab("Buscar").performClick()
+        rule.onNode(hasSetTextAction()).assertIsNotFocused()
+        // Al tocar lo de abajo también se deja de escribir.
+        rule.onNode(hasSetTextAction()).performClick().assertIsFocused()
+        rule.onNodeWithText("Busca lo que quieras escuchar").performTouchInput { click() }
+        rule.onNode(hasSetTextAction()).assertIsNotFocused()
     }
 
     @Test fun borrar_el_texto_del_buscador() {
@@ -491,5 +516,24 @@ class UiTest {
         button("No sincronizar").performClick()
         rule.waitUntil("suelta", 5_000) { lib.playlist(id)!!.sync == null }
         assertEquals(4, lib.playlist(id)!!.tracks.size)
+    }
+
+    @Test fun icono_de_solo_en_beatshell_y_me_gusta() {
+        val song = Track("Canción A", "G", source = "spotify", spotifyUri = "spotify:track:A")
+        lib.importCollections(listOf(Collection("Semanal", listOf(song), "playlist", "spotify", url = "https://open.spotify.com/playlist/beatshellprueba")), SyncMode.ASK)
+        val p = lib.playlists.value.single()
+        lib.addTo(p.id, listOf(Track("Maqueta casera", "Canal", url = "https://www.youtube.com/watch?v=beatshell00")))
+        tab("Biblioteca").performClick()
+        assertEquals("sin inicio de sesión", 0, count("Entrar con Spotify"))
+        button("Semanal").performScrollTo().performClick()
+        waitDesc("Solo en BeatShell")
+        assertEquals("solo la añadida", 1, rule.onAllNodes(hasContentDescription("Solo en BeatShell")).fetchSemanticsNodes().size)
+        desc("Opciones de Maqueta casera").performScrollTo().performClick()
+        button("Me gusta").performClick()
+        waitDesc("Te gusta")
+        assertEquals(listOf("Maqueta casera"), lib.likes!!.tracks.map { it.title })
+        desc("Opciones de Maqueta casera").performClick()
+        button("Ya no me gusta").performClick()
+        rule.waitUntil("sin me gusta", 5_000) { lib.likes!!.tracks.isEmpty() }
     }
 }

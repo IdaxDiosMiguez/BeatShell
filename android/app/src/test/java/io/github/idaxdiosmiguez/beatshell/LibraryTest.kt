@@ -15,6 +15,8 @@ import io.github.idaxdiosmiguez.beatshell.core.Session
 import io.github.idaxdiosmiguez.beatshell.core.SharedPlaylist
 import io.github.idaxdiosmiguez.beatshell.core.SyncChange
 import io.github.idaxdiosmiguez.beatshell.core.SyncMode
+import io.github.idaxdiosmiguez.beatshell.core.LIKED_URL
+import io.github.idaxdiosmiguez.beatshell.core.liked
 import io.github.idaxdiosmiguez.beatshell.core.Track
 import io.github.idaxdiosmiguez.beatshell.core.Transition
 import io.github.idaxdiosmiguez.beatshell.core.songId
@@ -274,5 +276,24 @@ class LibraryTest {
         Session.save(context, emptyList(), 0, 0, false, 0)
         assertNull(Session.load(context))
         assertNotNull(lib)
+    }
+
+    @Test fun los_me_gusta_van_a_su_playlist_sin_repetirse() {
+        val video = Track("Maqueta", "Canal", url = "https://www.youtube.com/watch?v=abcdefghijk")
+        val song = Track("Creep", "Radiohead", source = "spotify", spotifyUri = "spotify:track:C")
+        assertTrue(lib.like(video)); assertTrue(lib.like(song)); assertTrue(lib.like(song, true))
+        val p = lib.likes!!
+        assertEquals("la última, arriba", listOf("Creep", "Maqueta"), p.tracks.map { it.title })
+        lib.moveIn(p.id, 0, 1)
+        assertEquals("van por fecha", listOf("Creep", "Maqueta"), lib.likes!!.tracks.map { it.title })
+        val found = song.copy(url = "https://www.youtube.com/watch?v=abcdefghijk")
+        assertFalse("la de Spotify con ese mismo vídeo es la misma", lib.like(found))
+        assertEquals(emptyList<Track>(), lib.likes!!.tracks)
+        // Los de otro equipo se suman: no puede haber dos listas de me gusta.
+        lib.like(video)
+        val other = JSONArray().put(Playlist("Me gusta", listOf(video, song), sourceUrl = LIKED_URL).toJson())
+        lib.importJson(other.toString())
+        assertEquals(1, lib.playlists.value.count { it.liked })
+        assertEquals(listOf("Maqueta", "Creep"), lib.likes!!.tracks.map { it.title })
     }
 }

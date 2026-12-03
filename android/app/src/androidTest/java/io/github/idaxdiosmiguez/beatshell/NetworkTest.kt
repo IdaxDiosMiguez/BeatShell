@@ -10,6 +10,7 @@ import io.github.idaxdiosmiguez.beatshell.download.DownloadState
 import io.github.idaxdiosmiguez.beatshell.download.Downloads
 import io.github.idaxdiosmiguez.beatshell.playback.WaveformReader
 import io.github.idaxdiosmiguez.beatshell.ui.PlayerController
+import io.github.idaxdiosmiguez.beatshell.ui.SpotifyWeb
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -89,6 +90,19 @@ class NetworkTest : AppOnScreen() {
         assertEquals(113.0, w.bpm, 1.5)
         assertTrue(waves.read(t) === w)
         waves.release()
+    }
+
+    @Test fun perfiles_de_spotify_por_su_nombre_visible() = runBlocking {
+        // Sin iniciar sesión solo salen los muy conocidos, pero la página es la misma.
+        val ids = SpotifyWeb.people(appContext, "playlists")!!
+        assertTrue("$ids", ids.size > 4)
+        val people = Py.findSpotifyUsers("playlists", found = ids.take(3))
+        assertTrue(people.map { it.id }.containsAll(ids.take(3)))
+        assertEquals(emptyList<String>(), SpotifyWeb.people(appContext, "noexiste99881 xq"))
+    }
+
+    @Test fun enlace_corto_de_spotify() = runBlocking {
+        assertEquals("https://open.spotify.com/playlist/6HwGlfCYKIiTGJGFnKp7LY", Py.fullLink("Mira https://spotify.link/c1PSOk0RtXb"))
     }
 
     @Test fun una_playlist_de_spotify_se_lee_para_sincronizarla() = runBlocking {

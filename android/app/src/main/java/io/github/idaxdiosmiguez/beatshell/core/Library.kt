@@ -314,6 +314,23 @@ class Library private constructor(private val context: Context) {
         return change
     }
 
+    // ------------------------------------------------------------------ me gusta
+    val likes: Playlist? get() = _playlists.value.firstOrNull { it.liked }
+
+    /** Da o quita el me gusta. Devuelve cómo queda. */
+    fun like(t: Track, on: Boolean? = null): Boolean {
+        val same = t.sameAs
+        val now = likes?.tracks.orEmpty().any { x -> x.sameAs.any { it in same } }
+        val want = on ?: !now
+        if (want && !now) {
+            val p = likes ?: create(LIKED_NAME, sourceUrl = LIKED_URL)
+            editSync(p.id) { it.copy(tracks = listOf(t.copyNew().copy(mix = null)) + it.tracks) }
+        } else if (now && !want) {
+            editSync(likes!!.id) { p -> p.copy(tracks = p.tracks.filterNot { x -> x.sameAs.any { it in same } }) }
+        }
+        return want
+    }
+
     /** El último modo elegido al copiar playlists de Spotify: se ofrece ya marcado la próxima vez. */
     var syncMode: SyncMode
         get() = SyncMode.of(prefs.getString("sync_mode", null))
@@ -389,7 +406,7 @@ class Library private constructor(private val context: Context) {
                 val keys = p.tracks.map { it.key }.toSet()
                 val new = tracks.filter { it.key !in keys }.distinctBy { it.key }.map { it.copyNew().copy(mix = null) }
                 added = new.size
-                p.copy(tracks = p.tracks + new)
+                p.copy(tracks = if (p.liked) new + p.tracks else p.tracks + new)  // en los me gusta, la última va arriba
             }
         }
         return added
@@ -400,7 +417,7 @@ class Library private constructor(private val context: Context) {
 
     fun moveIn(id: String, index: Int, delta: Int) = edit { l ->
         l.map { p ->
-            if (p.id != id) return@map p
+            if (p.id != id || p.liked) return@map p  // los me gusta van por fecha
             val t = p.tracks.toMutableList()
             if (index !in t.indices) return@map p
             val j = (index + delta).coerceIn(0, t.lastIndex)
@@ -453,13 +470,17 @@ class Library private constructor(private val context: Context) {
         var n = 0
         edit { cur ->
             val ids = cur.map { it.id }.toSet()
-            cur + incoming.filter { it.id !in ids && !it.isFolder }.map {
+            val new = incoming.filter { it.id !in ids && !it.isFolder }.map {
                 n++
                 // Rutas de archivos de otro equipo no sirven aquí: se quedan como YouTube/Spotify.
                 it.copy(customThumb = it.customThumb?.takeIf { u -> localExists(u) },
                     tracks = it.tracks.map { t -> if (t.path?.startsWith("content://") == false) t.copy(path = null) else t }
                     .filter { t -> t.path != null || t.url != null || t.spotifyUri != null })
             }
+            // Solo hay una lista de me gusta: los de otro equipo se suman a los de aquí.
+            val likes = new.filter { it.liked }.flatMap { it.tracks }
+            if (cur.none { it.liked }) cur + new
+            else cur.map { p -> if (p.liked) p.copy(tracks = (p.tracks + likes).distinctBy { it.songId }) else p } + new.filterNot { it.liked }
         }
         return n
     }

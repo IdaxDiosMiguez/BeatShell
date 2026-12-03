@@ -35,12 +35,15 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
@@ -56,9 +59,11 @@ import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.HeartBroken
 import androidx.compose.material.icons.rounded.HideImage
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.JoinInner
@@ -102,6 +107,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -129,6 +136,9 @@ import io.github.idaxdiosmiguez.beatshell.core.SoundSettings
 import io.github.idaxdiosmiguez.beatshell.core.SpotifyUserPage
 import io.github.idaxdiosmiguez.beatshell.core.Track
 import io.github.idaxdiosmiguez.beatshell.core.between
+import io.github.idaxdiosmiguez.beatshell.core.liked
+import io.github.idaxdiosmiguez.beatshell.core.onlyHere
+import io.github.idaxdiosmiguez.beatshell.core.sameAs
 import io.github.idaxdiosmiguez.beatshell.core.spotifyRef
 import io.github.idaxdiosmiguez.beatshell.download.DownloadJob
 import io.github.idaxdiosmiguez.beatshell.download.DownloadState
@@ -163,6 +173,8 @@ class TrackActions(
             add(MenuAction("Añadir a la cola", Icons.AutoMirrored.Rounded.QueueMusic) { vm.enqueue(listOf(t), next = false) })
         }
         add(MenuAction("Añadir a playlist…", Icons.AutoMirrored.Rounded.PlaylistAdd) { addToPlaylist(listOf(t)) })
+        val liked = vm.library.likes?.tracks.orEmpty().any { x -> x.sameAs.any { it in t.sameAs } }
+        add(MenuAction(if (liked) "Ya no me gusta" else "Me gusta", if (liked) Icons.Rounded.HeartBroken else Icons.Rounded.FavoriteBorder) { vm.like(t) })
         if (t.videoId == null && t.spotifyUri != null) add(MenuAction("Elegir otra versión…", Icons.Rounded.SwapHoriz) {
             chooseVersion(t)
         })
@@ -215,6 +227,7 @@ fun SearchScreen(vm: MainViewModel, actions: TrackActions, ui: PlayerUi) {
         SearchField(vm, state.loading, modes) { typing = it }
         if (state.profile != null) AddSelectedButton(vm)
     }) {
+        Box(Modifier.fillMaxSize().clearFocusAfterTouch()) {
         val pad = screenPadding(if (modes) 126.dp else 74.dp)
         val profile = state.profile
         val paste = {
@@ -236,6 +249,20 @@ fun SearchScreen(vm: MainViewModel, actions: TrackActions, ui: PlayerUi) {
             col == null -> SearchWelcome(pad, vm.userMode.collectAsState().value, paste)
             else -> CollectionView(vm, actions, col, ui, if (state.loading) state.loadingText else null, pad)
         }
+        }
+    }
+}
+
+/** Al tocar el contenido se deja de escribir. Se espera a levantar el dedo: si no, la lista se movería a mitad del toque. */
+@Composable
+private fun Modifier.clearFocusAfterTouch(): Modifier {
+    val focus = LocalFocusManager.current
+    return pointerInput(focus) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            do { val e = awaitPointerEvent(PointerEventPass.Final) } while (e.changes.any { it.pressed })
+            focus.clearFocus()
+        }
     }
 }
 
@@ -247,7 +274,7 @@ private fun BoxScope.SearchField(vm: MainViewModel, loading: Boolean, modes: Boo
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val style = TextStyle(color = c.text, fontSize = 16.sp)
-    val placeholder = if (userMode) "Tu nombre en Spotify" else "Busca o pega un enlace"
+    val placeholder = if (userMode) "Nombre, usuario o enlace" else "Busca o pega un enlace"
     Column(Modifier.align(Alignment.TopCenter).padding(top = LocalScreenPadding.current.calculateTopPadding() + 8.dp)
         .padding(horizontal = 16.dp).widthIn(max = 640.dp)) {
     BasicTextField(
@@ -309,7 +336,7 @@ private fun SearchWelcome(pad: PaddingValues, userMode: Boolean, onPaste: () -> 
         Spacer(Modifier.height(22.dp))
         Text(if (userMode) "Trae tus playlists de Spotify" else "Busca lo que quieras escuchar", fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, lineHeight = 28.sp, color = c.text, textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
-        Text(if (userMode) "Escribe tu nombre tal y como sale en tu perfil. Verás los perfiles que encajan, con su foto y sus playlists: eliges el tuyo y marcas las que quieras añadir."
+        Text(if (userMode) "Escribe un nombre tal y como sale en Spotify, un usuario o pega el enlace de un perfil. Eliges el tuyo y marcas las playlists que quieras añadir."
             else "O pega un enlace de YouTube o Spotify: canciones, álbumes, playlists y perfiles. También puedes compartirlo con BeatShell desde otra app.",
             color = c.muted, fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 420.dp))
         Spacer(Modifier.height(24.dp))
@@ -332,10 +359,11 @@ private fun Avatar(p: SpotifyUserPage, size: Dp) {
 @Composable
 private fun PeopleView(vm: MainViewModel, name: String, people: List<SpotifyUserPage>, pad: PaddingValues, onPaste: () -> Unit) {
     val c = LocalBs.current
+    val signedIn = remember(people) { SpotifyWeb.signedIn() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, horizontalAlignment = Alignment.CenterHorizontally) {
         item(key = "header") {
-            PageHeader(if (people.isEmpty()) "Búscate en Spotify" else "¿Cuál eres?",
-                if (people.isEmpty()) "No encuentro a «$name» desde aquí" else "Perfiles que encajan con «$name»", Modifier.widthIn(max = 720.dp))
+            PageHeader(when { people.isNotEmpty() -> "¿Cuál es?"; signedIn -> "Nadie con ese nombre"; else -> "Falta un paso" },
+                if (people.isEmpty()) (if (signedIn) "Spotify no encuentra a «$name»" else "«$name» no sale sin iniciar sesión en Spotify") else "Perfiles que encajan con «$name»", Modifier.widthIn(max = 720.dp))
         }
         items(people, key = { it.id }) { p ->
             val n = maxOf(p.total, p.playlists.size)
@@ -369,28 +397,26 @@ private fun PeopleView(vm: MainViewModel, name: String, people: List<SpotifyUser
         item(key = "link") {
             val context = LocalContext.current
             Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).frost(RoundedCornerShape(26.dp)).padding(20.dp)) {
-                Text(if (people.isEmpty()) "Spotify solo enseña los perfiles con la sesión iniciada" else "¿No estás? Búscate en Spotify",
+                Text(when { signedIn -> "¿No está?"; people.isEmpty() -> "Busca a «$name» en Spotify"; else -> "¿No está? Búscalo en Spotify" },
                     color = c.text, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Text(if (signedIn) "Puedes mirar en la página de Spotify, sin salir de aquí: toca el perfil y verás sus playlists."
+                    else "Spotify solo deja buscar personas con la sesión iniciada. Entra una vez en su página, sin salir de BeatShell, y podrás buscar a cualquiera por su nombre.",
+                    color = c.muted, fontSize = 15.sp, lineHeight = 21.sp)
+                Spacer(Modifier.height(14.dp))
+                PillButton(if (signedIn) "Ver en Spotify" else "Entrar y buscar", primary = !signedIn, icon = Icons.Rounded.PersonSearch) { vm.webSearch.value = name }
+                Spacer(Modifier.height(18.dp))
+                Text("O con el enlace del perfil", color = c.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text("En la app de Spotify, entra en el perfil y pulsa ⋯ → Compartir → Copiar enlace. Al volver se abre solo.",
+                    color = c.muted, fontSize = 14.sp, lineHeight = 20.sp)
                 Spacer(Modifier.height(12.dp))
-                Step(1, "Abre Spotify con el botón de abajo y toca tu perfil.")
-                Step(2, "Pulsa ⋯ → Compartir → Copiar enlace.")
-                Step(3, "Vuelve aquí: tus playlists se abren solas. La próxima vez saldrás al escribir tu nombre.")
-                Spacer(Modifier.height(10.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PillButton("Buscar en Spotify", primary = people.isEmpty(), icon = Icons.Rounded.PersonSearch) { vm.searchInSpotify(context, name) }
+                    PillButton("Abrir Spotify", icon = Icons.AutoMirrored.Rounded.OpenInNew) { vm.searchInSpotify(context, name) }
                     PillButton("Pegar enlace", icon = Icons.Rounded.Link, onClick = onPaste)
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun Step(n: Int, text: String) {
-    val c = LocalBs.current
-    Row(Modifier.padding(vertical = 5.dp)) {
-        Text("$n", color = c.accent, fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(22.dp))
-        Text(text, color = c.muted, fontSize = 15.sp, lineHeight = 21.sp)
     }
 }
 
@@ -575,7 +601,7 @@ fun LibraryHome(
     val playlists by vm.library.playlists.collectAsState()
     val importing by vm.importing.collectAsState()
     val jobs by Downloads.jobs.collectAsState()
-    val visible = playlists.filterNot { it.isFolder }
+    val visible = playlists.filterNot { it.isFolder }.sortedByDescending { it.liked }  // los me gusta, arriba del todo
     GlassScreen(chrome = {
         Row(Modifier.align(Alignment.TopEnd).padding(top = LocalScreenPadding.current.calculateTopPadding() + 8.dp, end = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -653,7 +679,7 @@ private fun PlaylistRow(p: Playlist, modifier: Modifier = Modifier, onClick: () 
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MosaicCover(p.image, p.tracks, Modifier.size(64.dp), radius = 16.dp)
+        PlaylistCover(p, Modifier.size(64.dp), radius = 16.dp)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(p.name, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -711,7 +737,7 @@ fun SavedPlaylistScreen(vm: MainViewModel, actions: TrackActions, id: String, ui
             if (p.transitions.isNotEmpty() && sound.customFades) add(MenuAction("Quitar todas las transiciones", Icons.Rounded.LayersClear, danger = true) {
                 overlay.confirm("¿Quitar las transiciones?", "«${p.name}» volverá a sonar sin mezclas a medida. Las canciones se quedan.", "Quitar") { vm.library.clearTransitions(p.id) }
             })
-            add(MenuAction("Renombrar", Icons.Rounded.Edit) { overlay.input("Renombrar", p.name, "Guardar") { vm.library.rename(p.id, it) } })
+            if (!p.liked) add(MenuAction("Renombrar", Icons.Rounded.Edit) { overlay.input("Renombrar", p.name, "Guardar") { vm.library.rename(p.id, it) } })
             add(MenuAction("Cambiar foto", Icons.Rounded.Image) { choosePhoto() })
             if (p.customThumb != null) add(MenuAction("Quitar foto", Icons.Rounded.HideImage) { vm.removePhoto(p.id) })
             add(MenuAction("Eliminar playlist", Icons.Rounded.Delete, danger = true) {
@@ -731,12 +757,13 @@ fun SavedPlaylistScreen(vm: MainViewModel, actions: TrackActions, id: String, ui
             onClick = { vm.player.playList(tracks, it) },
             menu = { i, t ->
                 actions.common(t) + listOfNotNull(
-                    MenuAction("Subir", Icons.Rounded.ArrowUpward) { vm.library.moveIn(p.id, i, -1) }.takeIf { i > 0 },
-                    MenuAction("Bajar", Icons.Rounded.ArrowDownward) { vm.library.moveIn(p.id, i, 1) }.takeIf { i < p.tracks.lastIndex },
-                    MenuAction("Quitar de la playlist", Icons.Rounded.RemoveCircleOutline, danger = true) { vm.library.removeFrom(p.id, t.uid) },
+                    MenuAction("Subir", Icons.Rounded.ArrowUpward) { vm.library.moveIn(p.id, i, -1) }.takeIf { i > 0 && !p.liked },
+                    MenuAction("Bajar", Icons.Rounded.ArrowDownward) { vm.library.moveIn(p.id, i, 1) }.takeIf { i < p.tracks.lastIndex && !p.liked },
+                    MenuAction("Quitar de la playlist", Icons.Rounded.RemoveCircleOutline, danger = true) { vm.library.removeFrom(p.id, t.uid) }.takeIf { !p.liked },
                 )
             },
             contentPadding = PaddingValues(bottom = pad.calculateBottomPadding()),
+            onlyHere = p::onlyHere, showLikes = !p.liked,
             between = if (!canMix || !editing) null else { i ->
                 val t = remember(p.transitions, tracks, i) { p.transitions.between(tracks[i], tracks[i + 1]) }
                 TransitionChip(t, { overlay.show(OverlaySpec.EditTransition(vm, p.id, i, add = t == null)) }, Modifier.widthIn(max = 720.dp))
@@ -765,7 +792,7 @@ fun SavedPlaylistScreen(vm: MainViewModel, actions: TrackActions, id: String, ui
                 AnimatedVisibility(canMix && editing) { MixCard(vm, p, mixing) }
                 }
             },
-            empty = "Esta playlist está vacía. Añade canciones desde su menú «⋮».",
+            empty = if (p.liked) "Toca el corazón de una canción y aparecerá aquí." else "Esta playlist está vacía. Añade canciones desde su menú «⋮».",
             emptyIcon = Icons.Rounded.MusicNote,
         )
     }

@@ -16,6 +16,7 @@ import io.github.idaxdiosmiguez.beatshell.core.BeatShellError
 import io.github.idaxdiosmiguez.beatshell.core.Collection
 import io.github.idaxdiosmiguez.beatshell.core.KIND_ALBUM
 import io.github.idaxdiosmiguez.beatshell.core.KIND_PLAYLIST
+import io.github.idaxdiosmiguez.beatshell.core.LIKED_NAME
 import io.github.idaxdiosmiguez.beatshell.core.Library
 import io.github.idaxdiosmiguez.beatshell.core.Mix
 import io.github.idaxdiosmiguez.beatshell.core.Playlist
@@ -67,9 +68,14 @@ private val PROFILE_RE = Regex("""open\.spotify\.com/(?:intl-[a-z-]+/)?user/|spo
 
 fun isSpotifyProfile(text: String) = PROFILE_RE.containsMatchIn(text)
 
-fun isSpotifyLink(text: String) = "open.spotify.com/" in text || text.trim().startsWith("spotify:")
+private val SHORT_RE = Regex("""https?://spotify(?:\.app)?\.link/\S+""")
 
-private val SPOTIFY_LINK_RE = Regex("""https?://open\.spotify\.com/\S+|spotify:(?:track|album|playlist|user):[^\s/?#]+""")
+/** Enlace corto de Spotify (spotify.link/…): no dice si es un perfil o una playlist hasta abrirlo. */
+fun isSpotifyShort(text: String) = SHORT_RE.containsMatchIn(text)
+
+fun isSpotifyLink(text: String) = "open.spotify.com/" in text || text.trim().startsWith("spotify:") || isSpotifyShort(text)
+
+private val SPOTIFY_LINK_RE = Regex("""https?://(?:open\.spotify\.com|spotify(?:\.app)?\.link)/\S+|spotify:(?:track|album|playlist|user):[^\s/?#]+""")
 
 /** Primer enlace de Spotify dentro de un texto (p. ej. del portapapeles). */
 fun spotifyLinkIn(text: String): String? = SPOTIFY_LINK_RE.find(text)?.value?.trimEnd(')', '.', ',', ';', '»', '"', '\'')
@@ -151,7 +157,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _search.value = SearchUi(loading = true, loadingText = "Buscando a «$name»…", peopleName = name)
         searchJob = viewModelScope.launch {
             try {
-                _search.value = SearchUi(people = Py.findSpotifyUsers(name, library.spotifyProfiles), peopleName = name)
+                // Con la sesión de Spotify iniciada, su buscador encuentra a cualquiera por el nombre visible.
+                val found = if (SpotifyWeb.signedIn()) SpotifyWeb.people(getApplication(), name) else null
+                _search.value = SearchUi(people = Py.findSpotifyUsers(name, library.spotifyProfiles, found.orEmpty()), peopleName = name)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -166,6 +174,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         selected.value = emptySet()
         library.rememberSpotifyProfile(page.id, page.name)
         _search.value = _search.value.copy(profile = page)
+    }
+
+    /** Nombre que se está buscando en la página de Spotify, abierta dentro de la app (null: no lo está). */
+    val webSearch = MutableStateFlow<String?>(null)
+
+    /** Ya ha entrado en Spotify: se repite la búsqueda, que ahora sí encuentra a cualquiera. */
+    fun spotifySignedIn() {
+        val name = webSearch.value ?: return
+        webSearch.value = null
+        toast("Ya puedes buscar a cualquiera por su nombre")
+        findPeople(name)
+    }
+
+    /** Se ha tocado un perfil en la página de Spotify. */
+    fun takeWebProfile(link: String) {
+        webSearch.value = null
+        openProfile(link)
     }
 
     /** Desde cuándo se espera el enlace del perfil que se está buscando en Spotify (0 = no se espera). */
@@ -197,6 +222,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Solo se lee lo copiado después de salir; lo que hubiera antes en el portapapeles no se mira.
         if (Build.VERSION.SDK_INT >= 26 && (clips.primaryClipDescription?.timestamp ?: 0) < waitingSince) return
         val link = spotifyLinkIn(clipboardText(context).takeIf { it != clipBefore }.orEmpty()) ?: return
+        if (isSpotifyShort(link)) { waitingSince = 0; expand(link) { submit(it) }; return }
         if (!isSpotifyProfile(link)) { toast("Ese enlace no es de un perfil: copia el de tu perfil"); return }
         waitingSince = 0
         openProfile(link)
@@ -213,6 +239,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val t = text.trim()
         if (t.isEmpty()) return
         query.value = t
+        if (isSpotifyShort(t)) { expand(t) { submit(it, autoplay) }; return }
         if (isSpotifyProfile(t)) { openProfile(t); return }  // un perfil no suena: se eligen sus playlists
         searchJob?.cancel()
         val isLink = looksLikeLink(t)
@@ -240,6 +267,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Averigua a dónde lleva un enlace corto de Spotify y sigue con el de verdad. */
+    private fun expand(text: String, then: (String) -> Unit) {
+        showSearch.tryEmit(Unit)
+        searchJob?.cancel()
+        _search.value = SearchUi(loading = true, loadingText = "Abriendo el enlace…")
+        searchJob = viewModelScope.launch {
+            val full = try {
+                Py.fullLink(text)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _search.value = SearchUi(error = messageOf(e, "No se pudo abrir ese enlace"))
+                return@launch
+            }
+            _search.value = SearchUi()
+            then(full)
+        }
+    }
+
     /** Vuelve a la pantalla de inicio de la búsqueda. */
     fun clearSearch() {
         searchJob?.cancel()
@@ -259,6 +305,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Enlace de Spotify: una playlist o un álbum se añaden; de un perfil se eligen sus playlists. */
     fun importSpotify(link: String) {
+        if (isSpotifyShort(link)) { expand(link) { importSpotify(it) }; return }
         if (isSpotifyProfile(link)) { openProfile(link); return }
         runImport("Leyendo Spotify…", { Py.importSpotify(link, it) }) { res, updated ->
             val col = res.collections.first()
@@ -343,6 +390,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val p = library.create(col.name, col.tracks, kind = kind, sourceUrl = col.url,
             artist = col.owner, thumb = col.thumb)
         toast("«${p.name}» guardada en tu biblioteca")
+    }
+
+    fun like(t: Track) {
+        val on = library.like(t)
+        toast(if (on) "Añadida a «$LIKED_NAME»" else "Quitada de «$LIKED_NAME»")
     }
 
     // ------------------------------------------------------------------ cola

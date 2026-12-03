@@ -331,7 +331,7 @@ private fun ColumnScope.PickPlaylistContent(s: OverlaySpec.PickPlaylist, dismiss
         }
         items(s.playlists, key = { it.id }) { p ->
             PickRow(p.name, summary(p.tracks), onClick = { dismiss(); s.onPick(p) }) {
-                MosaicCover(p.image, p.tracks, Modifier.size(46.dp), radius = 12.dp)
+                PlaylistCover(p, Modifier.size(46.dp), radius = 12.dp)
             }
         }
     }

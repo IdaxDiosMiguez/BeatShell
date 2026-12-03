@@ -288,6 +288,15 @@ def import_spotify(text: str, progress: Any = None) -> str:
 
 
 @_network
+def full_link(text: str) -> str:
+    """Un enlace corto (spotify.link/…) → el de verdad."""
+    _install_stubs()
+    from BeatShell.sources import spotify
+
+    return spotify.full_link(text)
+
+
+@_network
 def spotify_profile(text: str) -> str:
     """Enlace o `spotify:user:…` → quién es y sus playlists públicas, para elegir cuáles añadir."""
     _install_stubs()
@@ -311,14 +320,15 @@ def _profile(prof: Any) -> dict:
 
 
 @_network
-def find_users(name: str, known_json: str = "{}") -> str:
+def find_users(name: str, known_json: str = "{}", found_json: str = "[]") -> str:
     """Nombre visible → los perfiles que encajan, con foto y playlists, para reconocer el propio.
 
-    `known_json` son los que ya se abrieron por su enlace: {id: nombre}."""
+    `known_json` son los que ya se abrieron por su enlace, {id: nombre}; `found_json`, los ids que ha
+    dado el buscador de Spotify a quien ha iniciado sesión."""
     _install_stubs()
     from BeatShell.sources import spotify
 
-    return json.dumps([_profile(p) for p in spotify.find_users(name, json.loads(known_json))])
+    return json.dumps([_profile(p) for p in spotify.find_users(name, json.loads(known_json), json.loads(found_json))])
 
 
 @_network
