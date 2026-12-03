@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QRect, QRectF, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QImage, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -1440,9 +1440,7 @@ class MainWindow(QMainWindow):
             s.finish(None)
             path = CACHE_DIR / "shared" / name
             if write(path):
-                md = QMimeData()
-                md.setUrls([QUrl.fromLocalFile(str(path))])
-                QApplication.clipboard().setMimeData(md)
+                system.copy_file(path)
                 self.toast.show_message("Archivo copiado: pégalo en un chat o en un correo")
 
         s = Sheet(self, 460)

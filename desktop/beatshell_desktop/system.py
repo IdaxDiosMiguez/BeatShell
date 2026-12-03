@@ -119,6 +119,22 @@ def menu_bar(win: "MainWindow", commands: dict) -> dict:
     return made
 
 
+def copy_file(path: Path) -> None:
+    """Copia el archivo, como en el explorador, para pegarlo en otra app.
+
+    Los datos los crea Qt y no Python: el portapapeles los suelta al cerrarse el proceso, cuando
+    Python ya no está, y con un `QMimeData()` de aquí la app se caía al salir."""
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QStandardItem, QStandardItemModel
+
+    model = QStandardItemModel()
+    model.appendRow(QStandardItem())
+    data = model.mimeData([model.index(0, 0)])
+    data.clear()
+    data.setUrls([QUrl.fromLocalFile(str(path))])
+    QGuiApplication.clipboard().setMimeData(data)
+
+
 def paint_titlebar(win: QWidget, dark: bool, bg: str, text: str) -> None:
     """Windows 11: la barra de título, del color del fondo. En los demás no hace nada."""
     if not (WIN and _native()):

@@ -36,7 +36,7 @@ def main() -> int:
         out = Path(tmp) / "selftest.json"
         env = dict(os.environ, BEATSHELL_HOME=str(Path(tmp) / "home"), BEATSHELL_SELFTEST=str(out),
                    BEATSHELL_SELFTEST_SECONDS="10", QT_QPA_PLATFORM="offscreen")
-        subprocess.run([str(exe)], env=env, timeout=90, check=False)
+        code = subprocess.run([str(exe)], env=env, timeout=90, check=False).returncode
         if not out.exists():
             print("✖ la app no llegó a escribir el informe")
             return 1
@@ -44,6 +44,9 @@ def main() -> int:
     print(json.dumps(data, indent=1, ensure_ascii=False))
     if not data.get("booted"):
         print("✖ no terminó de arrancar")
+        return 1
+    if code:
+        print(f"✖ se cayó al cerrarse (código {code})")
         return 1
     if data.get("engine_error"):
         print("! sin audio en esta máquina (normal en CI):", data["engine_error"])

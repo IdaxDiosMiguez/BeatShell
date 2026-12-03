@@ -237,7 +237,7 @@ class Window(unittest.TestCase):
         self.assertTrue(self.win.c_mix.isVisible() and self.win.c_sync.isVisible() and self.win.banner.isVisible())
         self.assertLessEqual(self.win.c_filter.geometry().right(), head.width())
         self.assertLessEqual(self.win.banner.geometry().bottom(), head.height())
-        self.win.resize(1180, 780)
+        self.win.resize(1700, 780)  # de sobra también con la letra ancha que usa Qt si no encuentra otra
         wait(0.1)
         self.assertGreater(self.win.c_mix.width(), 100)  # si hay sitio, con su nombre
         page = self.win.settings_page
