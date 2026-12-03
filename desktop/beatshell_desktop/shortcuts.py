@@ -27,6 +27,7 @@ GROUPS: tuple[tuple[str, tuple[tuple[str, str, tuple[str, ...]], ...]], ...] = (
         ("repeat", "Repetir", ("Ctrl+R",)),
         ("dj", "Modo DJ", ("Ctrl+D",)),
         ("eq", "Ecualizador", ("Ctrl+E",)),
+        ("like", "Me gusta", ("Ctrl+I",)),
     )),
     ("Moverse por la app", (
         ("find", "Ir al buscador", ("Ctrl+F", "Ctrl+L", "Ctrl+K", "/")),

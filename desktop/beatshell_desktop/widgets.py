@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Callable
+
 from PySide6.QtCore import (
     QAbstractListModel,
     QEasingCurve,
@@ -76,6 +78,8 @@ class TrackModel(QAbstractListModel):
         self.numbered = numbered
         self.playing_key: str | None = None
         self.playing_uid: str | None = None  # en la cola se marca la entrada exacta
+        self.liked: Callable[[Track], bool] | None = None      # ¿lleva el corazón?
+        self.only_here: Callable[[Track], bool] | None = None  # en una sincronizada con Spotify, ¿la has añadido tú?
 
     def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:  # noqa: B008, N802
         return 0 if parent.isValid() else self.top + len(self.tracks) + self.bottom
@@ -100,7 +104,8 @@ class TrackModel(QAbstractListModel):
         if role == Qt.ItemDataRole.UserRole:
             return t
         if role == Qt.ItemDataRole.ToolTipRole:
-            return f"{t.title}\n{t.display_artist}" + (f"\n{t.album}" if t.album else "")
+            return (f"{t.title}\n{t.display_artist}" + (f"\n{t.album}" if t.album else "")
+                    + ("\nSolo en BeatShell: en la playlist de Spotify no está" if self.only_here and self.only_here(t) else ""))
         return None
 
     def set_top(self, rows: int) -> None:
@@ -280,7 +285,7 @@ class CollectionDelegate(QStyledItemDelegate):
         cs = 46.0
         cover = QRectF(r.left() + 7, r.top() + (r.height() - cs) / 2, cs, cs)
         if tile:
-            paint_tile(p, cover, th, tile, 12, gradient=tile == "note")
+            paint_tile(p, cover, th, tile, 12, gradient=tile in ("note", "heart-on"))
         else:
             paint_cover(p, cover, sources, 12, seed, round_=round_)
         x = int(cover.right()) + 11
@@ -355,7 +360,7 @@ class HeroCover(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = QRectF(self.rect()).adjusted(2, 2, -2, -2)
         if self._tile:
-            paint_tile(p, rect, self.t, self._tile, 28, gradient=self._tile == "note")
+            paint_tile(p, rect, self.t, self._tile, 28, gradient=self._tile in ("note", "heart-on"))
         else:
             paint_cover(p, rect, self._sources, 28, self._seed, big=True, round_=self._round)
         if self.editable and self._hover:
@@ -414,6 +419,10 @@ class TrackDelegate(QStyledItemDelegate):
             p.drawText(QRect(right - dur_w, r.top(), dur_w, r.height()),
                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, fmt_time(t.duration))
         right -= dur_w + 16
+        if model.liked:
+            if model.liked(t):
+                p.drawPixmap(QPointF(right - 8, r.top() + (r.height() - 15) / 2), icons.pixmap("heart-on", th.accent, 15))
+            right -= 22  # siempre, para que los álbumes queden alineados
 
         # la portada; la que suena lleva encima las barritas, como en el móvil
         cs = 46
@@ -440,10 +449,13 @@ class TrackDelegate(QStyledItemDelegate):
                    fm_b.elidedText(t.title, Qt.TextElideMode.ElideRight, text_w))
         p.setFont(small)
         p.setPen(QColor(th.muted))
-        sub = t.display_artist
-        p.drawText(QRect(x, mid + 2, text_w, fm_s.height()),
+        sub, gap = t.display_artist, 0
+        if model.only_here and model.only_here(t):
+            p.drawPixmap(QPointF(x, mid + 2 + (fm_s.height() - 15) / 2), icons.pixmap("cloud-off", th.accent, 15))
+            gap = 21
+        p.drawText(QRect(x + gap, mid + 2, text_w - gap, fm_s.height()),
                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                   fm_s.elidedText(sub, Qt.TextElideMode.ElideRight, text_w))
+                   fm_s.elidedText(sub, Qt.TextElideMode.ElideRight, text_w - gap))
         if album_w:
             p.drawText(QRect(right - album_w, r.top(), album_w, r.height()),
                        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
@@ -505,6 +517,8 @@ class TrackList(QListView):
         w = self.header
         if w is None:
             return
+        if w.layout() is not None:
+            w.layout().activate()  # con la página oculta, Qt no cuenta los botones que se acaban de mostrar
         width = self.viewport().width()
         h = w.heightForWidth(width) if w.hasHeightForWidth() else w.sizeHint().height()
         rows = max(1, -(-max(h, w.minimumSizeHint().height()) // ROW_H))

@@ -66,6 +66,18 @@ private val SPOTIFY_PLAYLIST = Regex("""open\.spotify\.com/(?:intl-[a-z-]+/)?pla
 val Playlist.spotifyRef: String?
     get() = if (kind != KIND_PLAYLIST) null else sourceUrl?.let { SPOTIFY_PLAYLIST.find(it) }?.let { "playlist:" + it.groupValues[1] }
 
+/** La playlist de los corazones se reconoce por su dirección. */
+const val LIKED_URL = "beatshell:liked"
+const val LIKED_NAME = "Me gusta"
+
+/** Por qué se reconoce una canción: la de Spotify y su vídeo de YouTube cuentan como la misma. */
+val Track.sameAs: Set<String> get() = setOfNotNull(songId, videoId?.let { "y:$it" })
+
+val Playlist.liked: Boolean get() = sourceUrl == LIKED_URL
+
+/** En una sincronizada con Spotify, ¿la has añadido tú? */
+fun Playlist.onlyHere(t: Track): Boolean = sync != null && t.songId !in sync.ids
+
 object Syncing {
     fun compare(base: List<String>, now: List<String>): SyncChange {
         fun minus(a: List<String>, b: List<String>): Map<String, Int> {
@@ -101,14 +113,15 @@ object Syncing {
                 duration = r.duration ?: t.duration, thumb = r.thumb ?: t.thumb)
         }
         val theirs = base.toHashSet().apply { remote.forEach { add(it.songId) } }
-        var before: String? = null
+        val here = out.mapTo(HashSet()) { it.songId }
+        var before: String? = null  // la anterior que sigue estando
         for (t in mine) {
             val id = t.songId
             if (id !in theirs) {
-                val spot = if (before == null) 0 else out.indexOfLast { it.songId == before }.let { if (it < 0) out.size else it + 1 }
-                out.add(spot, t)
+                out.add(if (before == null) 0 else out.indexOfLast { it.songId == before } + 1, t)
+                here += id
             }
-            before = id
+            if (id in here) before = id
         }
         return out
     }

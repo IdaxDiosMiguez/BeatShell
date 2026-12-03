@@ -219,7 +219,7 @@ data class SharedPlaylist(
     companion object {
         const val EXT = ".beatshell.json"
 
-        fun of(p: Playlist) = SharedPlaylist(p.name, p.tracks, p.transitions, p.sourceUrl, p.kind, p.artist, p.thumb)
+        fun of(p: Playlist) = SharedPlaylist(p.name, p.tracks, p.transitions, p.sourceUrl.takeUnless { p.liked }, p.kind, p.artist, p.thumb)
 
         private fun web(s: String?): String? = s?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
 

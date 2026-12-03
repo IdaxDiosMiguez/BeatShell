@@ -1,4 +1,4 @@
-"""Página de Ajustes: color, rendimiento y gaming, reproducción, descargas y Spotify."""
+"""Página de Ajustes: color, rendimiento y gaming, reproducción, descargas y atajos."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -55,7 +54,6 @@ class SettingsPage(QScrollArea):
         self._performance()
         self._playback()
         self._downloads()
-        self._spotify()
         self._keyboard()
         self._about()
         self.v.addStretch(1)
@@ -288,28 +286,6 @@ class SettingsPage(QScrollArea):
     def _set_conc(self, v: int) -> None:
         self.cfg.concurrent_downloads = int(v)
         self._save_cfg()
-
-    def _spotify(self) -> None:
-        lay = self._section(
-            "Spotify (opcional)",
-            "Sin nada aquí ya puedes abrir canciones, álbumes y playlists de Spotify. Solo hace falta "
-            "para playlists de más de 100 canciones: crea una app gratis en developer.spotify.com/dashboard.")
-        cid = QLineEdit(self.cfg.spotify_client_id, objectName="setField")
-        cid.setPlaceholderText("Client ID")
-        cid.setFixedWidth(280)
-        cid.editingFinished.connect(lambda: self._set_spotify("spotify_client_id", cid.text()))
-        sec = QLineEdit(self.cfg.spotify_client_secret, objectName="setField")
-        sec.setPlaceholderText("Client Secret")
-        sec.setEchoMode(QLineEdit.EchoMode.Password)
-        sec.setFixedWidth(280)
-        sec.editingFinished.connect(lambda: self._set_spotify("spotify_client_secret", sec.text()))
-        self._row(lay, "Client ID", cid)
-        self._row(lay, "Client Secret", sec)
-
-    def _set_spotify(self, key: str, value: str) -> None:
-        if getattr(self.cfg, key) != value.strip():
-            setattr(self.cfg, key, value.strip())
-            self._save_cfg()
 
     # ------------------------------------------------------------ atajos
     def _keyboard(self) -> None:

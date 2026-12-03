@@ -28,11 +28,14 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
@@ -181,7 +184,7 @@ fun SeekBar(fraction: Float, label: String, onDrag: (Float?) -> Unit, name: Stri
 @Composable
 fun FullPlayer(
     ui: PlayerUi, player: PlayerController, sound: SoundSettings, onCollapse: () -> Unit, onQueue: () -> Unit,
-    onEqualizer: () -> Unit, onDj: () -> Unit, onMenu: () -> Unit,
+    onEqualizer: () -> Unit, onDj: () -> Unit, onLike: () -> Unit = {}, onMenu: () -> Unit,
 ) {
     val c = LocalBs.current
     val t = ui.current
@@ -212,7 +215,7 @@ fun FullPlayer(
                         Column(Modifier.weight(1.2f).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
                             PlayerTop(ui, onCollapse, onMenu)
                             Spacer(Modifier.weight(1f))
-                            Controls(ui, player, sound, onQueue, onEqualizer, onDj, compact = true)
+                            Controls(ui, player, sound, onQueue, onEqualizer, onDj, onLike, compact = true)
                         }
                     }
                 } else {
@@ -220,7 +223,7 @@ fun FullPlayer(
                         Spacer(Modifier.height(6.dp))
                         PlayerTop(ui, onCollapse, onMenu)
                         Artwork(ui, player, Modifier.weight(1f).fillMaxWidth())
-                        Column(Modifier.widthIn(max = 480.dp)) { Controls(ui, player, sound, onQueue, onEqualizer, onDj, compact = this@BoxWithConstraints.maxHeight < 620.dp) }
+                        Column(Modifier.widthIn(max = 480.dp)) { Controls(ui, player, sound, onQueue, onEqualizer, onDj, onLike, compact = this@BoxWithConstraints.maxHeight < 620.dp) }
                     }
                 }
             }
@@ -286,7 +289,8 @@ private fun Artwork(ui: PlayerUi, player: PlayerController, modifier: Modifier) 
 
 @Composable
 private fun Controls(
-    ui: PlayerUi, player: PlayerController, sound: SoundSettings, onQueue: () -> Unit, onEqualizer: () -> Unit, onDj: () -> Unit, compact: Boolean,
+    ui: PlayerUi, player: PlayerController, sound: SoundSettings, onQueue: () -> Unit, onEqualizer: () -> Unit, onDj: () -> Unit,
+    onLike: () -> Unit, compact: Boolean,
 ) {
     val c = LocalBs.current
     val t = ui.current
@@ -300,10 +304,18 @@ private fun Controls(
     val at = fmtTime(fraction * dur / 1000.0)
     val total = if (dur > 0) fmtTime(dur / 1000.0) else "--:--"
 
-    Text(t?.title ?: "Nada sonando", fontWeight = FontWeight.ExtraBold, fontSize = if (compact) 20.sp else 24.sp,
-        lineHeight = if (compact) 25.sp else 30.sp, color = c.text, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
-    Spacer(Modifier.height(3.dp))
-    Text(t?.displayArtist ?: "Busca algo para empezar", color = c.muted, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(t?.title ?: "Nada sonando", fontWeight = FontWeight.ExtraBold, fontSize = if (compact) 20.sp else 24.sp,
+                lineHeight = if (compact) 25.sp else 30.sp, color = c.text, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(3.dp))
+            Text(t?.displayArtist ?: "Busca algo para empezar", color = c.muted, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (t != null) {
+            Spacer(Modifier.width(10.dp))
+            LikeButton(LocalIsLiked.current(t), onLike)
+        }
+    }
     Spacer(Modifier.height(if (compact) 4.dp else 12.dp))
     SeekBar(fraction, "$at de $total", onDrag = { dragging = it }) {
         if (dur > 0) { target = it; player.seekTo((it * dur).toLong()) }
@@ -343,6 +355,23 @@ private fun Controls(
         }
     }
     Spacer(Modifier.height(if (compact) 8.dp else 22.dp))
+}
+
+/** El corazón: da un salto al ponerlo. */
+@Composable
+private fun LikeButton(on: Boolean, onClick: () -> Unit) {
+    val c = LocalBs.current
+    val size = remember { Animatable(1f) }
+    var was by remember { mutableStateOf(on) }
+    LaunchedEffect(on) {
+        if (on && !was) { size.snapTo(0.6f); size.animateTo(1f, spring(dampingRatio = 0.35f, stiffness = 420f)) }
+        was = on
+    }
+    Box(Modifier.size(50.dp).clip(CircleShape)
+        .toggleable(on, role = Role.Switch) { onClick() }, contentAlignment = Alignment.Center) {
+        Icon(if (on) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Me gusta", tint = if (on) c.accent else c.text,
+            modifier = Modifier.size(29.dp).graphicsLayer { scaleX = size.value; scaleY = size.value })
+    }
 }
 
 @Composable

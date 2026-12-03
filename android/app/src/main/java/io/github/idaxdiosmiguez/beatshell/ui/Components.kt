@@ -30,7 +30,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -67,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.compose.rememberAsyncImagePainter
+import io.github.idaxdiosmiguez.beatshell.core.Playlist
+import io.github.idaxdiosmiguez.beatshell.core.liked
 import io.github.idaxdiosmiguez.beatshell.core.Track
 import io.github.idaxdiosmiguez.beatshell.core.fmtTime
 
@@ -75,6 +79,9 @@ val LocalScreenPadding = compositionLocalOf { PaddingValues() }
 
 /** ¿Está descargada esta canción? (para el icono de las listas) */
 val LocalIsDownloaded = compositionLocalOf<(Track) -> Boolean> { { false } }
+
+/** ¿Le has dado a me gusta? */
+val LocalIsLiked = compositionLocalOf<(Track) -> Boolean> { { false } }
 
 /** Portada con el logo de respaldo mientras carga o si no hay. */
 @Composable
@@ -128,6 +135,9 @@ fun TrackRow(
     onMenu: () -> Unit,
     modifier: Modifier = Modifier,
     dim: Boolean = false,
+    /** Añadida por ti a una playlist sincronizada con Spotify: allí no está. */
+    onlyHere: Boolean = false,
+    showLike: Boolean = true,
 ) {
     val c = LocalBs.current
     val shape = RoundedCornerShape(20.dp)
@@ -156,6 +166,10 @@ fun TrackRow(
             )
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onlyHere) {
+                    Icon(Icons.Rounded.CloudOff, "Solo en BeatShell", tint = c.accent, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(5.dp))
+                }
                 if (LocalIsDownloaded.current(track)) {
                     Icon(Icons.Rounded.DownloadDone, "Descargada", tint = c.accent, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
@@ -164,6 +178,10 @@ fun TrackRow(
             }
         }
         Spacer(Modifier.width(8.dp))
+        if (showLike && LocalIsLiked.current(track)) {
+            Icon(Icons.Rounded.Favorite, "Te gusta", tint = c.accent, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(8.dp))
+        }
         if (track.duration != null) Text(fmtTime(track.duration), color = c.faint, fontSize = 12.sp)
         IconButton(onClick = onMenu) { Icon(Icons.Rounded.MoreVert, "Opciones de ${track.title}", tint = c.faint) }
     }
@@ -186,6 +204,8 @@ fun TrackList(
     contentPadding: PaddingValues = LocalScreenPadding.current,
     /** Lo que va entre la canción i y la siguiente. */
     between: (@Composable (Int) -> Unit)? = null,
+    onlyHere: (Track) -> Boolean = { false },
+    showLikes: Boolean = true,
 ) {
     val overlay = LocalOverlay.current
     LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = contentPadding,
@@ -200,7 +220,7 @@ fun TrackList(
                 onClick = { onClick(i) },
                 onMenu = { overlay.menu(t.title, t.displayArtist, t.cover, actions = menu(i, t)) },
                 modifier = Modifier.widthIn(max = 720.dp),
-                dim = queue && i < currentIndex,
+                dim = queue && i < currentIndex, onlyHere = onlyHere(t), showLike = showLikes,
             )
             if (between != null && i < tracks.lastIndex) between(i)
             }
@@ -219,6 +239,16 @@ fun EmptyText(text: String, icon: ImageVector? = null) {
             Spacer(Modifier.height(16.dp))
         }
         Text(text, color = c.muted, fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center)
+    }
+}
+
+/** Portada de una playlist en las listas; la de los me gusta es un corazón. */
+@Composable
+fun PlaylistCover(p: Playlist, modifier: Modifier, radius: Dp) {
+    if (!p.liked || p.image != null) { MosaicCover(p.image, p.tracks, modifier, radius); return }
+    val c = LocalBs.current
+    Box(modifier.clip(RoundedCornerShape(radius)).background(Brush.linearGradient(listOf(c.accent, c.accent.copy(alpha = .55f)))), contentAlignment = Alignment.Center) {
+        Icon(Icons.Rounded.Favorite, null, tint = c.accentText, modifier = Modifier.fillMaxSize(.46f))
     }
 }
 

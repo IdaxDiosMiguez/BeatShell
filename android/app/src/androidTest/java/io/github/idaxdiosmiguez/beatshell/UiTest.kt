@@ -517,4 +517,23 @@ class UiTest {
         rule.waitUntil("suelta", 5_000) { lib.playlist(id)!!.sync == null }
         assertEquals(4, lib.playlist(id)!!.tracks.size)
     }
+
+    @Test fun icono_de_solo_en_beatshell_y_me_gusta() {
+        val song = Track("Canción A", "G", source = "spotify", spotifyUri = "spotify:track:A")
+        lib.importCollections(listOf(Collection("Semanal", listOf(song), "playlist", "spotify", url = "https://open.spotify.com/playlist/beatshellprueba")), SyncMode.ASK)
+        val p = lib.playlists.value.single()
+        lib.addTo(p.id, listOf(Track("Maqueta casera", "Canal", url = "https://www.youtube.com/watch?v=beatshell00")))
+        tab("Biblioteca").performClick()
+        assertEquals("sin inicio de sesión", 0, count("Entrar con Spotify"))
+        button("Semanal").performScrollTo().performClick()
+        waitDesc("Solo en BeatShell")
+        assertEquals("solo la añadida", 1, rule.onAllNodes(hasContentDescription("Solo en BeatShell")).fetchSemanticsNodes().size)
+        desc("Opciones de Maqueta casera").performScrollTo().performClick()
+        button("Me gusta").performClick()
+        waitDesc("Te gusta")
+        assertEquals(listOf("Maqueta casera"), lib.likes!!.tracks.map { it.title })
+        desc("Opciones de Maqueta casera").performClick()
+        button("Ya no me gusta").performClick()
+        rule.waitUntil("sin me gusta", 5_000) { lib.likes!!.tracks.isEmpty() }
+    }
 }

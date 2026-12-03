@@ -682,6 +682,44 @@ class Window(unittest.TestCase):
             self.win._delete_playlist(p.id)
         self.assertIsNone(store.get(p.id))
 
+    # ------------------------------------------------------------ me gusta
+    def test_hearts(self):
+        store = self.player.playlists
+        cur = self.player.queue.current
+        self.assertFalse(self.win.b_like.isHidden())
+        self.win.commands["like"]()
+        self.addCleanup(lambda: store.likes and store.delete(store.likes.id))
+        self.assertTrue(store.is_liked(cur))
+        self.assertEqual(self.win.b_like._icon, "heart-on")
+        ids = [self.win.collections.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.win.collections.count())]
+        first = next(i for i in ids if i[0] == "pl")
+        self.assertEqual(first, ("pl", store.likes.id))  # la primera de las playlists
+        self.assertNotIn("Renombrar…", self.menu_of(store.likes))
+        self.win.show_page(A.HOME)
+        self.win.home.b_like.click()
+        self.assertFalse(store.is_liked(cur))
+        self.assertEqual((self.win.b_like._icon, self.win.home.b_like._icon), ("heart", "heart"))
+
+    def menu_of(self, p):
+        shown = []
+        lst = self.win.collections
+        item = next(lst.item(i) for i in range(lst.count()) if lst.item(i).data(Qt.ItemDataRole.UserRole) == ("pl", p.id))
+        with mock.patch.object(A.GlassMenu, "exec", lambda m, *_: shown.extend(x.text() for x in m.actions())):
+            lst.scrollToItem(item)
+            self.win._collection_menu(lst.visualItemRect(item).center())
+        self.assertIn("Cambiar foto…", shown)
+        return shown
+
+    def test_only_here_mark(self):
+        p = self.playlist("Copiada", spotify="copia")
+        self.player.playlists.set_sync(p.id, "ask")
+        self.player.playlists.add(p.id, [Track(title="Maqueta", artist="Nadie", url="https://www.youtube.com/watch?v=abcdefghijk")])
+        self.win._select_collection(("pl", p.id))
+        m = self.win.c_list.model_
+        self.assertEqual([m.only_here(t) for t in m.tracks], [False] * 4 + [True])
+        self.assertIn("Solo en BeatShell", m.data(m.index(m.top + 4, 0), Qt.ItemDataRole.ToolTipRole))
+        self.player.playlists.delete(p.id)
+
     def test_equalizer_panel(self):
         self.win.toggle_eq()
         self.assertTrue(self.win.eq_panel.isVisible())

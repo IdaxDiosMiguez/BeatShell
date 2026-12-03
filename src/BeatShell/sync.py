@@ -111,12 +111,14 @@ def merge(mine: list[Track], base: Iterable[str], remote: list[Track]) -> list[T
         t.album, t.duration, t.thumb = r.album or t.album, r.duration or t.duration, r.thumb or t.thumb
         out.append(t)
     theirs = {*base, *(song_id(r) for r in remote)}
-    before: str | None = None
+    here = {song_id(t) for t in out}
+    before: str | None = None  # la anterior que sigue estando
     for t in mine:
         sid = song_id(t)
         if sid not in theirs:
-            spot = 0 if before is None else next(
-                (i + 1 for i in range(len(out) - 1, -1, -1) if song_id(out[i]) == before), len(out))
-            out.insert(spot, t)
-        before = sid
+            out.insert(0 if before is None else next(
+                i + 1 for i in range(len(out) - 1, -1, -1) if song_id(out[i]) == before), t)
+            here.add(sid)
+        if sid in here:
+            before = sid
     return out

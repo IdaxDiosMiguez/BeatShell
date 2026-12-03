@@ -378,13 +378,14 @@ class HomePage(QWidget):
         self.b_prev = GlassButton(theme, "prev", "Anterior")
         self.b_next = GlassButton(theme, "next", "Siguiente")
         self.b_play = PlayButton(theme, 72)
+        self.b_like = Toggle(theme, "heart", "Me gusta")
         self.b_shuffle = Toggle(theme, "shuffle", "Aleatorio")
         self.b_repeat = Toggle(theme, "repeat", "Repetir")
         self.b_eq = Toggle(theme, "eq", "Ecualizador")
         self.b_dj = Toggle(theme, "dj", "Modo DJ")
         self.b_queue = Toggle(theme, "queue", "Ver la cola")
         self.b_tint = Toggle(theme, "drop", "Toda la app con los colores de la portada")
-        self.capsule = Capsule(theme, self.b_shuffle, self.b_repeat, self.b_eq, self.b_dj, self.b_tint, self.b_queue)
+        self.capsule = Capsule(theme, self.b_like, self.b_shuffle, self.b_repeat, self.b_eq, self.b_dj, self.b_tint, self.b_queue)
         for w in (self.seek, self.l_pos, self.l_dur, self.b_prev, self.b_next, self.b_play, self.capsule):
             w.setParent(self)
         self.b_prev.clicked.connect(player.prev)
@@ -393,11 +394,13 @@ class HomePage(QWidget):
         self.b_shuffle.clicked.connect(player.toggle_shuffle)
         self.b_repeat.clicked.connect(player.cycle_repeat)
         self.b_dj.clicked.connect(player.toggle_dj)
+        self.b_like.clicked.connect(win.like_current)
         self.b_eq.clicked.connect(win.toggle_eq)
         self.b_tint.clicked.connect(self._toggle_tint)
         covers().ready.connect(self._cover_ready)
         self._conns = [(player.now_changed, self._on_now), (player.state_changed, self._on_state),
-                       (player.position, self._on_position)]
+                       (player.position, self._on_position), (player.likes_changed, self._on_like),
+                       (player.library_changed, self._on_like)]
         for sig, slot in self._conns:
             sig.connect(slot)
 
@@ -419,6 +422,7 @@ class HomePage(QWidget):
         self.b_play.set_loading(pl.loading is not None)
         self.seek.set_loading(pl.loading is not None)
         self.b_shuffle.set_state(pl.queue.shuffle)
+        self._on_like()
         rep = pl.queue.repeat
         self.b_repeat.set_state(rep != "off", "repeat-one" if rep == "one" else "repeat",
                                 {"off": "Repetir: no", "all": "Repetir: toda la cola", "one": "Repetir: esta canción"}[rep])
@@ -435,6 +439,12 @@ class HomePage(QWidget):
             else:
                 self._resize_cover(target)
         self._kick()
+
+    def _on_like(self) -> None:
+        cur = self.player.queue.current
+        on = self.player.playlists.is_liked(cur)
+        self.b_like.set_state(on, "heart-on" if on else "heart", self.win.shell.keys.tip("Ya no me gusta" if on else "Me gusta", "like"))
+        self.b_like.setEnabled(cur is not None)
 
     def _resize_cover(self, v) -> None:  # noqa: ANN001
         self._size = float(v)

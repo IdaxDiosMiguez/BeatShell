@@ -112,6 +112,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import io.github.idaxdiosmiguez.beatshell.core.Py
 import io.github.idaxdiosmiguez.beatshell.core.Track
+import io.github.idaxdiosmiguez.beatshell.core.liked
+import io.github.idaxdiosmiguez.beatshell.core.sameAs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -219,6 +221,7 @@ fun App(vm: MainViewModel, intents: MutableStateFlow<Intent?>) {
     val overlay = remember { OverlayState() }
     val snackbar = remember { SnackbarHostState() }
 
+    val playlists by vm.library.playlists.collectAsState()
     fun newPlaylist(tracks: List<Track>) = overlay.input("Nueva playlist", confirm = "Crear") { vm.newPlaylist(it, tracks) }
     val actions = remember(vm) {
         TrackActions(vm,
@@ -330,7 +333,14 @@ fun App(vm: MainViewModel, intents: MutableStateFlow<Intent?>) {
     val typing = WindowInsets.isImeVisible && overlay.current == null
     val isDownloaded: (Track) -> Boolean = remember(downloads) { { vm.library.isDownloaded(it) } }
 
-    CompositionLocalProvider(LocalOverlay provides overlay, LocalIsDownloaded provides isDownloaded) {
+    val liked = playlists.firstOrNull { it.liked }?.tracks
+    val isLiked: (Track) -> Boolean = remember(liked) {
+        val keys = liked.orEmpty().flatMapTo(HashSet()) { it.sameAs }
+        val f: (Track) -> Boolean = { t -> keys.isNotEmpty() && t.sameAs.any { it in keys } }
+        f
+    }
+
+    CompositionLocalProvider(LocalOverlay provides overlay, LocalIsDownloaded provides isDownloaded, LocalIsLiked provides isLiked) {
         Box(Modifier.fillMaxSize().background(c.bg)) {
             Box(
                 Modifier.fillMaxSize()
@@ -387,7 +397,8 @@ fun App(vm: MainViewModel, intents: MutableStateFlow<Intent?>) {
                     BackHandler(enabled = overlay.current == null) { expanded = false }  // con un menú encima, Atrás es del menú
                     val sound by vm.library.sound.collectAsState()
                     FullPlayer(ui, vm.player, sound, onCollapse = { expanded = false }, onQueue = { expanded = false; tab = Tab.QUEUE },
-                        onEqualizer = { overlay.show(OverlaySpec.Equalizer(vm.library)) }, onDj = vm::toggleDj) {
+                        onEqualizer = { overlay.show(OverlaySpec.Equalizer(vm.library)) }, onDj = vm::toggleDj,
+                        onLike = { ui.current?.let(vm::like) }) {
                         ui.current?.let { t -> overlay.menu(t.title, t.displayArtist, t.cover, actions = actions.common(t, queueing = false)) }
                     }
                 }

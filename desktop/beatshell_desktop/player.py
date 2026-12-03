@@ -16,7 +16,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from BeatShell import eq
 from BeatShell.config import Config
-from BeatShell.library import Library, MatchCache, PlaylistStore, load_session, save_session
+from BeatShell.library import LIKED_NAME, Library, MatchCache, PlaylistStore, load_session, save_session
 from BeatShell.models import Track
 from BeatShell.playqueue import PlayQueue
 from BeatShell.transitions import song_id
@@ -57,6 +57,7 @@ class Player(QObject):
     toast = Signal(str, bool)           # (mensaje, es_error)
     job_changed = Signal(object)        # DownloadJob
     library_changed = Signal()
+    likes_changed = Signal()
     scanning = Signal(bool)
 
     def __init__(self) -> None:
@@ -683,6 +684,18 @@ class Player(QObject):
         self.set_eq(self.cfg.eq_preset, save=False)
         self.toast.emit("Modo DJ: fundidos, volumen nivelado y radio infinita"
                         if self.cfg.dj_mode else "Modo DJ desactivado", False)
+
+    def like(self, tracks: list[Track]) -> None:
+        """Me gusta, o ya no si ya gustaban todas."""
+        if not tracks:
+            return
+        on = not all(self.playlists.is_liked(t) for t in tracks)
+        for t in reversed(tracks):  # la última que se da queda arriba
+            self.playlists.like(t, on)
+        n = len(tracks)
+        self.toast.emit((f"{'Añadida' if n == 1 else f'{n} añadidas'} a" if on else
+                         f"{'Quitada' if n == 1 else f'{n} quitadas'} de") + f" «{LIKED_NAME}»", False)
+        self.likes_changed.emit()
 
     def remove_from_queue(self, rows: list[int]) -> None:
         for r in sorted(set(rows), reverse=True):

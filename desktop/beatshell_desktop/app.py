@@ -254,6 +254,8 @@ class MainWindow(QMainWindow):
         covers().ready.connect(self._ambient_cover)
         self._wire()
         self._shortcuts()
+        for lst in (self.s_list, self.q_list):
+            lst.model_.liked = self.player.playlists.is_liked
         self._refresh_collections()
         self._refresh_queue()
         self._on_now(self.player.queue.current)
@@ -535,7 +537,9 @@ class MainWindow(QMainWindow):
             txt.addWidget(lab)
         txt.addStretch(1)
         l.addLayout(txt, 1)
-        left.setMinimumWidth(140)
+        self.b_like = Toggle(self.t, "heart", "Me gusta", 36, 36, 19)
+        l.addWidget(self.b_like)
+        left.setMinimumWidth(176)
         h.addWidget(left, 3)
 
         # centro: controles + progreso
@@ -622,7 +626,8 @@ class MainWindow(QMainWindow):
                           (pl.queue_changed, self._refresh_queue), (pl.position, self._on_position),
                           (pl.toast, self.toast.show_message), (pl.job_changed, self._on_job),
                           (pl.library_changed, self._on_library_changed), (pl.scanning, self._on_scanning),
-                          (pl.sync.changed, self._on_sync), (pl.mixing.changed, self._on_mixing)):
+                          (pl.sync.changed, self._on_sync), (pl.mixing.changed, self._on_mixing),
+                          (pl.likes_changed, self._on_likes)):
             sig.connect(slot)
             self._conns.append((sig, slot))
 
@@ -635,6 +640,7 @@ class MainWindow(QMainWindow):
         self.vol.seek.connect(lambda f: pl.set_volume(int(round(f * 100))))
         self.seek.seek.connect(self._seek_fraction)
         self.b_dj.clicked.connect(pl.toggle_dj)
+        self.b_like.clicked.connect(self.like_current)
         self.b_eq.clicked.connect(self.toggle_eq)
         self.q_save.clicked.connect(lambda: pl.queue.tracks and self._new_playlist(list(pl.queue.tracks)))
 
@@ -677,7 +683,7 @@ class MainWindow(QMainWindow):
             "forward": lambda: pl.seek_relative(10), "rewind": lambda: pl.seek_relative(-10),
             "louder": lambda: pl.set_volume(pl.volume + 5), "quieter": lambda: pl.set_volume(pl.volume - 5),
             "mute": pl.toggle_mute, "shuffle": pl.toggle_shuffle, "repeat": pl.cycle_repeat, "dj": pl.toggle_dj,
-            "eq": self.toggle_eq, "find": self.focus_search,
+            "eq": self.toggle_eq, "like": self.like_current, "find": self.focus_search,
             "home": lambda: self.show_page(HOME), "search": lambda: self.show_page(SEARCH),
             "queue": lambda: self.show_page(QUEUE), "songs": lambda: self._select_collection(("all", None)),
             "downloads": lambda: self.show_page(DOWNLOADS), "settings": lambda: self.show_page(SETTINGS),
@@ -717,6 +723,7 @@ class MainWindow(QMainWindow):
         self.b_game.set_state(False, tip=tip("Modo gaming: cierra la ventana y la música casi no gasta", "gaming"))
         self.b_bg.set_state(False, tip=tip("Segundo plano: cierra la ventana y sigue sonando", "background"))
         self._on_state()
+        self._show_heart()
 
     # ------------------------------------------------------------ navegación
     def show_page(self, page: int) -> None:
@@ -781,6 +788,27 @@ class MainWindow(QMainWindow):
             self.now_artist.setText(track.display_artist)
             self.setWindowTitle(f"{track.title} · {track.display_artist}")
         self._mark_playing()
+        self._show_heart()
+
+    def like_current(self) -> None:
+        if (cur := self.player.queue.current) is not None:
+            self.player.like([cur])
+
+    def _show_heart(self) -> None:
+        cur = self.player.queue.current
+        on = self.player.playlists.is_liked(cur)
+        self.b_like.setVisible(cur is not None)
+        self.b_like.set_state(on, "heart-on" if on else "heart", self.shell.keys.tip("Ya no me gusta" if on else "Me gusta", "like"))
+
+    def _on_likes(self) -> None:
+        """Se ha dado o quitado un me gusta."""
+        self._show_heart()
+        self._refresh_collections()
+        pl = self.player.playlists.get(self._coll_mix())
+        if pl is not None and pl.liked and self.stack.currentIndex() == COLLECTION:
+            self._load_collection()
+        for lst in (self.s_list, self.q_list, self.c_list):
+            lst.viewport().update()
 
     def _ambient_cover(self) -> None:
         """La portada de lo que suena da color al fondo de toda la ventana."""
@@ -1090,7 +1118,7 @@ class MainWindow(QMainWindow):
             add(f.name, "Carpeta", ([], "", "folder", False), ("dir", f.id), f.path)
         order = {PLAYLIST: 0, ALBUM: 1, ARTIST: 2}
         items = sorted((p for p in store.items if p.kind != FOLDER),
-                       key=lambda p: (order.get(p.kind, 9), p.name.lower()))
+                       key=lambda p: (not p.liked, order.get(p.kind, 9), p.name.lower()))
         for p in items:
             add(p.name, self._kind_line(p), self._art(p), ("pl", p.id),
                 f"{self._kind_line(p)} · {len(p.tracks)} canciones"
@@ -1110,6 +1138,8 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _art(p) -> tuple:  # noqa: ANN001
+        if p.liked and not p.custom_thumb:
+            return [], "", "heart-on", False
         sources = mosaic_sources(p.image, p.tracks)
         return sources, f"{p.artist}|{p.name}", None, p.kind == ARTIST
 
@@ -1192,8 +1222,8 @@ class MainWindow(QMainWindow):
                            and pl.kind == PLAYLIST else KIND_NAME.get(pl.kind, "Playlist"))
             owner = f"<b style='color:{self.t.text}'>{_html(pl.artist)}</b> · " if pl.artist else ""
             p.sub.setText(owner + _html(summary))
-            sources, seed, _tile, round_ = self._art(pl)
-            self.c_hero.set_art(sources, seed, round_=round_, editable=True)
+            sources, seed, tile, round_ = self._art(pl)
+            self.c_hero.set_art(sources, seed, tile, round_=round_, editable=True)
         else:
             p.kind.setText("Carpeta" if kind == "dir" else "Tu música")
             p.sub.setText(_html(summary))
@@ -1201,6 +1231,8 @@ class MainWindow(QMainWindow):
         self.c_dl.setVisible(is_pl)
         self._sync_buttons(pl if is_pl else None)
         self.c_list.model_.numbered = is_pl
+        self.c_list.model_.only_here = pl.only_here if is_pl and pl.sync else None
+        self.c_list.model_.liked = None if is_pl and pl.liked else store.is_liked
         self.c_list.empty_text = empty
         self.p_coll.fit()
         self._apply_filter(keep_scroll)
@@ -1254,6 +1286,7 @@ class MainWindow(QMainWindow):
         self._mark_playing()
 
     def _on_library_changed(self) -> None:
+        self._show_heart()
         self._refresh_collections()
         if self.stack.currentIndex() == COLLECTION:
             self._load_collection()
@@ -1287,7 +1320,7 @@ class MainWindow(QMainWindow):
         for t in [self.c_list.tracks[r] for r in rows]:
             self.player.playlists.remove(pid, t.uid)
         self._load_collection()
-        self._refresh_collections()
+        self.player.likes_changed.emit()  # puede ser la de los me gusta
 
     def _collection_menu(self, pos) -> None:  # noqa: ANN001
         item = self.collections.itemAt(pos)
@@ -1304,9 +1337,11 @@ class MainWindow(QMainWindow):
             m.addSeparator()
             m.addAction("Quitar de la biblioteca", lambda: self._remove_folder(ident))
         elif kind == "pl":
-            m.addAction("Renombrar…", lambda: self._rename_playlist(ident))
+            pl = self.player.playlists.get(ident)
+            if pl is not None and not pl.liked:
+                m.addAction("Renombrar…", lambda: self._rename_playlist(ident))
             m.addAction("Cambiar foto…", lambda: self._change_photo(ident))
-            if (pl := self.player.playlists.get(ident)) is not None and pl.custom_thumb:
+            if pl is not None and pl.custom_thumb:
                 m.addAction("Quitar foto", lambda: self._remove_photo(ident))
             if pl is not None:
                 if self.player.cfg.custom_fades and len(pl.tracks) > 1:
@@ -1403,7 +1438,7 @@ class MainWindow(QMainWindow):
             self.player.playlists.delete(pid)
             if self._coll_sel == ("pl", pid):
                 self._select_collection(("all", None))
-            self._refresh_collections()
+            self.player.likes_changed.emit()
 
     def _export_playlist(self, pid: str) -> None:
         p = self.player.playlists.get(pid)
@@ -1428,7 +1463,7 @@ class MainWindow(QMainWindow):
         from BeatShell.config import CACHE_DIR
         from BeatShell.services import safe_name
 
-        doc = share(p.name, p.tracks, p.transitions, source_url=p.source_url, artist=p.artist,
+        doc = share(p.name, p.tracks, p.transitions, source_url=None if p.liked else p.source_url, artist=p.artist,
                     kind=p.kind if p.kind == ALBUM else None,
                     thumb=p.thumb if str(p.thumb or "").startswith("http") else None)
         n, m = len(p.tracks), len(doc["playlist"]["transitions"])
@@ -1675,9 +1710,10 @@ class MainWindow(QMainWindow):
         if lst is not self.q_list:
             m.addAction("Añadir a la cola", lambda: pl.enqueue(tracks, mix=mix))
         m.addSeparator()
+        m.addAction("Ya no me gusta" if all(pl.playlists.is_liked(t) for t in tracks) else "Me gusta", lambda: pl.like(tracks))
         sub = m.addMenu("Añadir a playlist")
         sub.addAction("Nueva playlist…", lambda: self._new_playlist(tracks))
-        lists = sorted(pl.playlists.playlists, key=lambda p: p.name.lower())
+        lists = sorted((p for p in pl.playlists.playlists if not p.liked), key=lambda p: p.name.lower())
         if lists:
             sub.addSeparator()
         for p in lists:
@@ -1699,8 +1735,20 @@ class MainWindow(QMainWindow):
             row = next((i for i, t in enumerate(self._coll_tracks[:-1]) if t is tracks[0]), None)
             if pl.cfg.custom_fades and len(tracks) == 1 and row is not None:
                 m.addAction("Transición a la siguiente…", lambda: self.edit_transitions(mix, row))
-            m.addAction("Quitar de la playlist", lambda: self._remove_from_playlist(rows))
+            p = pl.playlists.get(mix)
+            at = next((i for i, t in enumerate(self._coll_tracks) if t is tracks[0]), None)
+            if p is not None and not p.liked:
+                if len(tracks) == 1 and at is not None and not self.c_filter.text().strip():
+                    if at > 0:
+                        m.addAction("Subir", lambda: self._move_track(p.id, at, -1))
+                    if at < len(p.tracks) - 1:
+                        m.addAction("Bajar", lambda: self._move_track(p.id, at, 1))
+                m.addAction("Quitar de la playlist", lambda: self._remove_from_playlist(rows))
         m.exec(pos)
+
+    def _move_track(self, pid: str, at: int, delta: int) -> None:
+        self.player.playlists.move(pid, at, delta)
+        self._load_collection()
 
     # ------------------------------------------------------------ descargas
     def _on_job(self, job) -> None:  # noqa: ANN001

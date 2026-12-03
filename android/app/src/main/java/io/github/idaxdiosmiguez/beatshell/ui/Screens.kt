@@ -59,9 +59,11 @@ import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.HeartBroken
 import androidx.compose.material.icons.rounded.HideImage
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.JoinInner
@@ -134,6 +136,9 @@ import io.github.idaxdiosmiguez.beatshell.core.SoundSettings
 import io.github.idaxdiosmiguez.beatshell.core.SpotifyUserPage
 import io.github.idaxdiosmiguez.beatshell.core.Track
 import io.github.idaxdiosmiguez.beatshell.core.between
+import io.github.idaxdiosmiguez.beatshell.core.liked
+import io.github.idaxdiosmiguez.beatshell.core.onlyHere
+import io.github.idaxdiosmiguez.beatshell.core.sameAs
 import io.github.idaxdiosmiguez.beatshell.core.spotifyRef
 import io.github.idaxdiosmiguez.beatshell.download.DownloadJob
 import io.github.idaxdiosmiguez.beatshell.download.DownloadState
@@ -168,6 +173,8 @@ class TrackActions(
             add(MenuAction("Añadir a la cola", Icons.AutoMirrored.Rounded.QueueMusic) { vm.enqueue(listOf(t), next = false) })
         }
         add(MenuAction("Añadir a playlist…", Icons.AutoMirrored.Rounded.PlaylistAdd) { addToPlaylist(listOf(t)) })
+        val liked = vm.library.likes?.tracks.orEmpty().any { x -> x.sameAs.any { it in t.sameAs } }
+        add(MenuAction(if (liked) "Ya no me gusta" else "Me gusta", if (liked) Icons.Rounded.HeartBroken else Icons.Rounded.FavoriteBorder) { vm.like(t) })
         if (t.videoId == null && t.spotifyUri != null) add(MenuAction("Elegir otra versión…", Icons.Rounded.SwapHoriz) {
             chooseVersion(t)
         })
@@ -594,7 +601,7 @@ fun LibraryHome(
     val playlists by vm.library.playlists.collectAsState()
     val importing by vm.importing.collectAsState()
     val jobs by Downloads.jobs.collectAsState()
-    val visible = playlists.filterNot { it.isFolder }
+    val visible = playlists.filterNot { it.isFolder }.sortedByDescending { it.liked }  // los me gusta, arriba del todo
     GlassScreen(chrome = {
         Row(Modifier.align(Alignment.TopEnd).padding(top = LocalScreenPadding.current.calculateTopPadding() + 8.dp, end = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -672,7 +679,7 @@ private fun PlaylistRow(p: Playlist, modifier: Modifier = Modifier, onClick: () 
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MosaicCover(p.image, p.tracks, Modifier.size(64.dp), radius = 16.dp)
+        PlaylistCover(p, Modifier.size(64.dp), radius = 16.dp)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(p.name, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -730,7 +737,7 @@ fun SavedPlaylistScreen(vm: MainViewModel, actions: TrackActions, id: String, ui
             if (p.transitions.isNotEmpty() && sound.customFades) add(MenuAction("Quitar todas las transiciones", Icons.Rounded.LayersClear, danger = true) {
                 overlay.confirm("¿Quitar las transiciones?", "«${p.name}» volverá a sonar sin mezclas a medida. Las canciones se quedan.", "Quitar") { vm.library.clearTransitions(p.id) }
             })
-            add(MenuAction("Renombrar", Icons.Rounded.Edit) { overlay.input("Renombrar", p.name, "Guardar") { vm.library.rename(p.id, it) } })
+            if (!p.liked) add(MenuAction("Renombrar", Icons.Rounded.Edit) { overlay.input("Renombrar", p.name, "Guardar") { vm.library.rename(p.id, it) } })
             add(MenuAction("Cambiar foto", Icons.Rounded.Image) { choosePhoto() })
             if (p.customThumb != null) add(MenuAction("Quitar foto", Icons.Rounded.HideImage) { vm.removePhoto(p.id) })
             add(MenuAction("Eliminar playlist", Icons.Rounded.Delete, danger = true) {
@@ -750,12 +757,13 @@ fun SavedPlaylistScreen(vm: MainViewModel, actions: TrackActions, id: String, ui
             onClick = { vm.player.playList(tracks, it) },
             menu = { i, t ->
                 actions.common(t) + listOfNotNull(
-                    MenuAction("Subir", Icons.Rounded.ArrowUpward) { vm.library.moveIn(p.id, i, -1) }.takeIf { i > 0 },
-                    MenuAction("Bajar", Icons.Rounded.ArrowDownward) { vm.library.moveIn(p.id, i, 1) }.takeIf { i < p.tracks.lastIndex },
-                    MenuAction("Quitar de la playlist", Icons.Rounded.RemoveCircleOutline, danger = true) { vm.library.removeFrom(p.id, t.uid) },
+                    MenuAction("Subir", Icons.Rounded.ArrowUpward) { vm.library.moveIn(p.id, i, -1) }.takeIf { i > 0 && !p.liked },
+                    MenuAction("Bajar", Icons.Rounded.ArrowDownward) { vm.library.moveIn(p.id, i, 1) }.takeIf { i < p.tracks.lastIndex && !p.liked },
+                    MenuAction("Quitar de la playlist", Icons.Rounded.RemoveCircleOutline, danger = true) { vm.library.removeFrom(p.id, t.uid) }.takeIf { !p.liked },
                 )
             },
             contentPadding = PaddingValues(bottom = pad.calculateBottomPadding()),
+            onlyHere = p::onlyHere, showLikes = !p.liked,
             between = if (!canMix || !editing) null else { i ->
                 val t = remember(p.transitions, tracks, i) { p.transitions.between(tracks[i], tracks[i + 1]) }
                 TransitionChip(t, { overlay.show(OverlaySpec.EditTransition(vm, p.id, i, add = t == null)) }, Modifier.widthIn(max = 720.dp))
@@ -784,7 +792,7 @@ fun SavedPlaylistScreen(vm: MainViewModel, actions: TrackActions, id: String, ui
                 AnimatedVisibility(canMix && editing) { MixCard(vm, p, mixing) }
                 }
             },
-            empty = "Esta playlist está vacía. Añade canciones desde su menú «⋮».",
+            empty = if (p.liked) "Toca el corazón de una canción y aparecerá aquí." else "Esta playlist está vacía. Añade canciones desde su menú «⋮».",
             emptyIcon = Icons.Rounded.MusicNote,
         )
     }

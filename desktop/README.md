@@ -19,6 +19,8 @@ Un ejecutable para **macOS, Windows y Linux**, sin instalar Python.
 - **Ecualizador en directo** (botón del ecualizador o `Ctrl/⌘ E`):
   10 bandas de ±12 dB que se arrastran mientras suena y se oyen al instante (el filtro va en el
   propio motor de audio, ~10 ms; antes cada cambio reiniciaba el stream). Gasta ~0,4 MB de RAM.
+- **Me gusta**: el corazón de la barra, el menú de cada canción o `Ctrl/⌘ I`. Se juntan en la playlist *Me gusta*, la
+  primera de tu biblioteca, y se guardan en tu equipo.
 - **Importar de Spotify** (botón **+** de «Tu biblioteca»): pega el enlace de una playlist, un álbum
   o un perfil, o **escribe tu nombre** tal y como sale en tu perfil. BeatShell te enseña los perfiles
   que encajan con su foto y sus playlists, eliges el tuyo y marcas las playlists que quieras añadir.
@@ -125,9 +127,10 @@ Al copiar playlists de un perfil, elige **Mantener sincronizadas**: *No*, *Avisa
 cambiar después con el botón *Sincronizar* de la playlist.
 
 BeatShell mira si han cambiado al abrirse, al conectarse a una red, al volver a la app y cada media hora
-mientras está abierto. Lo que añadas tú a la playlist se queda, igual que tus descargas. De las playlists de más de 100
-canciones, Spotify solo enseña las 100 primeras si no pones las credenciales de la API (en Ajustes): se copian y se
-sincronizan esas. Una que ya tengas con más no se recorta.
+mientras está abierto. Lo que añadas tú a la playlist se queda (con una nube
+tachada, que indica que está solo en BeatShell), igual que tus descargas. De las playlists de más de 100
+canciones, Spotify solo enseña las 100 primeras: se copian y se sincronizan esas. Una que ya tengas con más no se
+recorta.
 
 ## Atajos
 

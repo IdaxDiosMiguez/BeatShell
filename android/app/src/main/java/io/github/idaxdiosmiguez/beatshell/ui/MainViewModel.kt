@@ -16,6 +16,7 @@ import io.github.idaxdiosmiguez.beatshell.core.BeatShellError
 import io.github.idaxdiosmiguez.beatshell.core.Collection
 import io.github.idaxdiosmiguez.beatshell.core.KIND_ALBUM
 import io.github.idaxdiosmiguez.beatshell.core.KIND_PLAYLIST
+import io.github.idaxdiosmiguez.beatshell.core.LIKED_NAME
 import io.github.idaxdiosmiguez.beatshell.core.Library
 import io.github.idaxdiosmiguez.beatshell.core.Mix
 import io.github.idaxdiosmiguez.beatshell.core.Playlist
@@ -389,6 +390,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val p = library.create(col.name, col.tracks, kind = kind, sourceUrl = col.url,
             artist = col.owner, thumb = col.thumb)
         toast("«${p.name}» guardada en tu biblioteca")
+    }
+
+    fun like(t: Track) {
+        val on = library.like(t)
+        toast(if (on) "Añadida a «$LIKED_NAME»" else "Quitada de «$LIKED_NAME»")
     }
 
     // ------------------------------------------------------------------ cola

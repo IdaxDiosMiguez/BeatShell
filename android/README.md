@@ -47,10 +47,10 @@ Requisitos: Android 7.0 o superior en un teléfono de 64 bits (prácticamente to
 - **Importar de Spotify**: con tu **nombre**, tal y como sale en tu perfil (*Buscar → Perfil de Spotify*:
   salen los perfiles que encajan con su foto y sus playlists, eliges el tuyo y marcas las que quieras
   añadir), o con un enlace en *Biblioteca → Importar de Spotify* (o compartiéndolo con BeatShell).
-  Spotify no deja buscar personas sin iniciar sesión, así que se prueban las formas habituales de ese
-  nombre como usuario; si tu cuenta tiene un código aleatorio, *Buscar en Spotify*
-  abre su app con tu nombre ya escrito: toca tu perfil, *⋯ → Compartir → Copiar enlace* y, al volver,
-  BeatShell lo abre solo. Queda recordado en el teléfono, y desde entonces sales al escribir tu nombre.
+  También vale el **nombre de usuario** o el **enlace del perfil** (incluidos los cortos, `spotify.link/…`).
+  Spotify no deja buscar personas sin iniciar sesión: para encontrar a cualquiera por el nombre que se ve, entra una
+  vez en la página de Spotify, dentro de la app, y desde entonces los resultados salen en BeatShell. Vale cualquier
+  cuenta, también gratuita, y solo se usa para buscar.
   Con el enlace de una playlist o un álbum se guarda en la biblioteca; con el de un **perfil** también se
   eligen sus playlists (las 10 primeras: Spotify no enseña más sin cuenta). Se ven como en Spotify: portada,
   nombre y autor, y la portada del álbum en cada canción. Importar otra vez actualiza en vez de duplicar.
@@ -61,7 +61,8 @@ Requisitos: Android 7.0 o superior en un teléfono de 64 bits (prácticamente to
   *Sincronizar* de la playlist. Se mira al abrir BeatShell y al conectarse a una wifi mientras la app sigue viva
   (con *Ajustes → Sincronizar también con datos móviles*, también sin wifi). Con **Avisarme**, si ha cambiado sale
   un botón *Actualizar*; con **Automática** se pone al día sola. Las canciones que hayas añadido tú se quedan, y
-  las que sigan estando conservan su descarga y sus transiciones. Solo playlists públicas, hasta 100 canciones.
+  las que sigan estando conservan su descarga y sus transiciones; una nube tachada indica que están solo en
+  BeatShell. Solo playlists públicas, hasta 100 canciones.
 - **Transiciones personalizadas**: se encienden en *Ajustes → Transiciones personalizadas*, y entonces cada playlist
   tiene un botón *Transiciones* para decidir cómo se mezcla cada canción con la siguiente: por dónde sale una y entra
   la otra (arrastrando las ondas), cuánto dura, en qué momento manda la nueva y el estilo (suave, mezcla, graves,
@@ -70,6 +71,8 @@ Requisitos: Android 7.0 o superior en un teléfono de 64 bits (prácticamente to
   DJ esté apagado. Spotify no publica las mezclas de sus playlists, así que no se pueden copiar de allí.
 - **Compartir una playlist** con sus transiciones: *⋮ → Compartir* manda un archivo `.beatshell.json` que se abre con
   BeatShell en otro teléfono o en el ordenador. No lleva nada tuyo: solo las canciones y cómo se mezclan.
+- **Me gusta**: el corazón del reproductor o el menú `⋮` de cada canción. Se juntan en la playlist *Me gusta*, la
+  primera de la biblioteca. Se guardan en el teléfono.
 - **Cola**: pestaña *Cola*. Tocar salta a esa canción; el menú `⋮` permite quitar o mover.
   Aleatorio y repetir (todo / una) están en el reproductor a pantalla completa.
 - **Reproductor**: toca la cápsula de abajo para abrirlo. Desliza la portada a los lados para cambiar de

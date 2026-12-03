@@ -110,6 +110,29 @@ class Store(unittest.TestCase):
         s.set_sync(other.id, AUTO)
         self.assertIsNone(other.sync)  # no viene de Spotify
 
+    def test_only_what_you_add_is_marked(self):
+        self.store.import_collections([col("ABC")], sync="ask")
+        p = self.store.items[0]
+        self.store.add(p.id, [song("X")])
+        self.assertEqual([p.only_here(t) for t in p.tracks], [False, False, False, True])
+        self.store.set_sync(p.id, "")
+        self.assertFalse(any(p.only_here(t) for t in p.tracks))
+
+    def test_likes(self):
+        video = Track("Maqueta", "Canal", url="https://www.youtube.com/watch?v=abcdefghijk")
+        self.assertTrue(self.store.like(video))
+        self.assertTrue(self.store.like(song("A")))
+        self.store.add(self.store.likes.id, [song("A")])  # ya estaba
+        p = PlaylistStore().likes
+        self.assertEqual([t.title for t in p.tracks], [song("A").title, "Maqueta"])
+        self.store.move(p.id, 0, 1)  # van por fecha
+        self.assertEqual(self.store.likes.tracks[1].title, "Maqueta")
+        same = song("B")
+        same.url = video.url  # la de Spotify que suena con ese mismo vídeo
+        self.assertTrue(self.store.is_liked(same))
+        self.assertFalse(self.store.like(same))
+        self.assertFalse(self.store.is_liked(video))
+
 
 if __name__ == "__main__":
     unittest.main()

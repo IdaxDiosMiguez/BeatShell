@@ -97,7 +97,7 @@ def menu_bar(win: "MainWindow", commands: dict) -> dict:
         "Visualización": [("Sonando", "home"), ("Buscar", "search"), ("Cola", "queue"), ("Todas las canciones", "songs"),
                           ("Descargas", "downloads"), None, ("Ir al buscador", "find"), ("Ecualizador", "eq")],
         "Reproducción": [("Reproducir o pausar", "play"), ("Siguiente", "next"), ("Anterior", "prev"), None,
-                         ("Aleatorio", "shuffle"), ("Repetir", "repeat"), ("Modo DJ", "dj"), None,
+                         ("Aleatorio", "shuffle"), ("Repetir", "repeat"), ("Modo DJ", "dj"), ("Me gusta", "like"), None,
                          ("Modo gaming", "gaming"), ("Segundo plano", "background")],
     }
     bar = win.menuBar()
