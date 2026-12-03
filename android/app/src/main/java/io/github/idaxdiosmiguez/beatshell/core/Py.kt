@@ -133,12 +133,15 @@ object Py {
     suspend fun importSpotify(link: String, progress: PyProgress): SpotifyImport =
         importResult(call("import_spotify", link, progress))
 
+    /** El enlace entero al que lleva uno corto (spotify.link/…). */
+    suspend fun fullLink(text: String): String = call("full_link", text)
+
     /** Quién es un usuario de Spotify y qué playlists públicas tiene. */
     suspend fun spotifyProfile(link: String): SpotifyUserPage = userPage(JSONObject(call("spotify_profile", link)))
 
     /** Perfiles de Spotify que encajan con un nombre visible; los más probables, primero. */
-    suspend fun findSpotifyUsers(name: String, known: Map<String, String> = emptyMap()): List<SpotifyUserPage> =
-        JSONArray(call("find_users", name, JSONObject(known).toString())).let { a -> (0 until a.length()).map { userPage(a.getJSONObject(it)) } }
+    suspend fun findSpotifyUsers(name: String, known: Map<String, String> = emptyMap(), found: List<String> = emptyList()): List<SpotifyUserPage> =
+        JSONArray(call("find_users", name, JSONObject(known).toString(), JSONArray(found).toString())).let { a -> (0 until a.length()).map { userPage(a.getJSONObject(it)) } }
 
     private fun userPage(o: JSONObject): SpotifyUserPage {
         val a = o.getJSONArray("playlists")

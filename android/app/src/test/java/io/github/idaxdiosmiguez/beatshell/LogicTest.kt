@@ -18,7 +18,9 @@ import io.github.idaxdiosmiguez.beatshell.ui.colorsFor
 import io.github.idaxdiosmiguez.beatshell.ui.filterTracks
 import io.github.idaxdiosmiguez.beatshell.ui.humanDuration
 import io.github.idaxdiosmiguez.beatshell.ui.isSpotifyLink
+import io.github.idaxdiosmiguez.beatshell.ui.SpotifyWeb
 import io.github.idaxdiosmiguez.beatshell.ui.isSpotifyProfile
+import io.github.idaxdiosmiguez.beatshell.ui.isSpotifyShort
 import io.github.idaxdiosmiguez.beatshell.ui.looksLikeLink
 import io.github.idaxdiosmiguez.beatshell.ui.sharedText
 import io.github.idaxdiosmiguez.beatshell.ui.spotifyLinkIn
@@ -66,6 +68,24 @@ class LogicTest {
         assertTrue(looksLikeLink("spotify:track:abc"))
         assertFalse(looksLikeLink("spotify: lo mejor"))
         assertFalse(looksLikeLink("estopa"))
+    }
+
+    @Test fun `enlaces cortos de Spotify`() {
+        assertTrue(isSpotifyShort("Mira https://spotify.link/c1PSOk0RtXb"))
+        assertTrue(isSpotifyLink("https://spotify.app.link/abc") && looksLikeLink("https://spotify.link/abc"))
+        assertFalse(isSpotifyShort("https://open.spotify.com/user/pepe"))
+        assertFalse(isSpotifyProfile("https://spotify.link/abc"))  // hasta abrirlo no se sabe
+        assertEquals("https://spotify.link/abc", spotifyLinkIn("(https://spotify.link/abc)"))
+    }
+
+    @Test fun `la pagina de Spotify`() {
+        assertEquals("https://open.spotify.com/user/a%20b", SpotifyWeb.profileIn("https://open.spotify.com/intl-es/user/a%20b/playlists?si=1"))
+        assertNull(SpotifyWeb.profileIn("https://open.spotify.com/search/x/users"))
+        assertNull(SpotifyWeb.profileIn("https://accounts.spotify.com/login?continue=https://open.spotify.com/user/x"))
+        assertEquals(listOf("pepe", "31 abc"), SpotifyWeb.readPeople("""{"ids":["pepe","31%20abc"],"text":"x"}""", "Pepe"))
+        assertEquals(emptyList<String>(), SpotifyWeb.readPeople("""{"ids":[],"text":"No hay perfiles para \"Pepe\""}""", "pepe"))
+        assertNull(SpotifyWeb.readPeople("""{"ids":[],"text":"Cargando"}""", "Pepe"))
+        assertNull(SpotifyWeb.readPeople(null, "Pepe"))
     }
 
     @Test fun `texto compartido desde otras apps`() {

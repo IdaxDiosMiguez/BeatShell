@@ -96,6 +96,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -241,6 +242,10 @@ fun App(vm: MainViewModel, intents: MutableStateFlow<Intent?>) {
     val focused = LocalWindowInfo.current.isWindowFocused
     var resumed by remember { mutableIntStateOf(0) }
     LaunchedEffect(focused, resumed) { if (focused) vm.takeCopiedProfile(context) }
+
+    // Al cambiar de pantalla se deja de escribir: el teclado no se queda encima de otra.
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(tab, libPage, expanded) { focusManager.clearFocus() }
 
     LaunchedEffect(Unit) { vm.showSearch.collect { tab = Tab.SEARCH; expanded = false } }
 
@@ -389,6 +394,8 @@ fun App(vm: MainViewModel, intents: MutableStateFlow<Intent?>) {
             }
             CompositionLocalProvider(LocalBackdrop provides everything) {
                 OverlayHost(overlay)
+                val searched by vm.webSearch.collectAsState()
+                searched?.let { SpotifyWebSearch(it, onProfile = vm::takeWebProfile, onSignedIn = vm::spotifySignedIn, onToast = vm::toast, onClose = { vm.webSearch.value = null }) }
                 // Con el reproductor abierto salen por arriba: abajo taparían sus botones.
                 if (expanded && ui.current != null) Toasts(snackbar, Modifier.align(Alignment.TopCenter).padding(top = top + 64.dp))
                 else Toasts(snackbar, Modifier.align(Alignment.BottomCenter).imePadding()

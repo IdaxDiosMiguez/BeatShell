@@ -431,6 +431,13 @@ class Window(unittest.TestCase):
         win._select_collection(("all", None))
         self.assertFalse(win.c_mix.isVisible() or win.c_sync.isVisible() or win.banner.isVisible())
 
+    def test_short_spotify_links_open_what_they_point_to(self):
+        with mock.patch("BeatShell.sources.spotify.full_link", return_value="https://open.spotify.com/user/pepe"), \
+                mock.patch.object(self.win, "_open_profile") as opened:
+            self.assertTrue(self.win.submit("Mira https://spotify.link/aBc1"))
+            self.until(lambda: opened.called)
+            opened.assert_called_once_with("pepe")
+
     def test_share_and_open_a_playlist_with_its_transitions(self):
         p = self.playlist("Para ti", spotify="dada")
         t = self.mix(p)

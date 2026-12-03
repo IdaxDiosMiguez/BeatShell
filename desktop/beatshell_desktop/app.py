@@ -880,6 +880,19 @@ class MainWindow(QMainWindow):
         elif self.submit(text):
             self.search.clear()
 
+    def _expand(self, text: str, then) -> bool:  # noqa: ANN001
+        """Un enlace corto de Spotify (spotify.link/…) no dice qué es: se abre y se sigue con el de verdad."""
+        from BeatShell.sources import spotify
+
+        if not spotify.is_short(text):
+            return False
+        self._search_seq += 1
+        seq = self._search_seq
+        self._loading_results("Abriendo el enlace…")
+        workers.run(spotify.full_link, text, done=lambda full: then(full) if seq == self._search_seq else None,
+                    fail=lambda e: self._search_failed(str(e), seq))
+        return True
+
     def submit(self, text: str) -> bool:
         """Procesa la barra de arriba. Devuelve True si hay que vaciarla."""
         if not text:
@@ -891,6 +904,8 @@ class MainWindow(QMainWindow):
         quick = text.startswith("+")
         if quick:
             text = text[1:].strip()
+        if self._expand(text, self.submit):
+            return True
         kind, value = classify(text)
         self._search_seq += 1
         seq = self._search_seq
@@ -1509,7 +1524,11 @@ class MainWindow(QMainWindow):
         text = ask_text(self, "Importar de Spotify",
                         "Tu nombre en Spotify, o el enlace de tu perfil, de una playlist o de un álbum.",
                         placeholder="Nombre o enlace", ok="Buscar")
-        if not text:
+        if text:
+            self._import_spotify_text(text)
+
+    def _import_spotify_text(self, text: str) -> None:
+        if self._expand(text, self._import_spotify_text):
             return
         kind, value = classify(text)
         if kind == "spotify_user":
@@ -1563,6 +1582,9 @@ class MainWindow(QMainWindow):
         if not self._waiting_profile:
             return
         text = QApplication.clipboard().text()
+        if text and text != self._clip_before and self._expand(text, self.submit):
+            self._waiting_profile = False
+            return
         kind, uid = classify(text) if text and text != self._clip_before else ("", "")
         if kind == "spotify_user":
             self._waiting_profile = False
@@ -1725,6 +1747,8 @@ class MainWindow(QMainWindow):
         super().changeEvent(e)
         if e.type() == QEvent.Type.WindowStateChange:
             self.shell.window_hidden(self.isMinimized())
+            if self._unified:
+                system.inset_window_buttons(self)
             self._side_margins()
             self._arrange()
 

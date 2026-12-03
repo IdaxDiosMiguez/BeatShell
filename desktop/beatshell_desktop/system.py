@@ -60,17 +60,22 @@ def _objc():  # noqa: ANN202
 def inset_window_buttons(win: QWidget) -> None:
     """macOS: mete un poco los botones de la ventana para que queden dentro del panel lateral.
 
-    Es lo mismo que hacen las apps de Apple: una barra de herramientas vacía y unificada."""
+    Es lo mismo que hacen las apps de Apple: una barra de herramientas vacía y unificada. A pantalla
+    completa se esconde: allí macOS la pinta opaca, encima del buscador."""
     if not (MAC and _native()):
         return
     try:
         lib, send = _objc()
         window = send(ctypes.c_void_p(int(win.winId())), "window")
-        if not window or send(window, "toolbar"):
+        if not window:
+            return
+        if bar := send(window, "toolbar"):
+            send(bar, "setVisible:", (ctypes.c_bool,), (not win.isFullScreen(),), None)
             return
         name = send(lib.objc_getClass(b"NSString"), "stringWithUTF8String:", (ctypes.c_char_p,), (b"beatshell",))
         bar = send(send(lib.objc_getClass(b"NSToolbar"), "alloc"), "initWithIdentifier:", (ctypes.c_void_p,), (name,))
         send(window, "setTitleVisibility:", (ctypes.c_long,), (1,), None)  # si no, el título tapa el buscador
+        send(bar, "setVisible:", (ctypes.c_bool,), (not win.isFullScreen(),), None)
         send(window, "setToolbar:", (ctypes.c_void_p,), (bar,), None)
         send(window, "setToolbarStyle:", (ctypes.c_long,), (3,), None)         # unificada
         send(window, "setTitlebarSeparatorStyle:", (ctypes.c_long,), (1,), None)  # sin línea debajo

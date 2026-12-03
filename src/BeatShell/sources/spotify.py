@@ -16,7 +16,7 @@ import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from ..models import SPOTIFY, Track
 from . import Collection
@@ -217,6 +217,26 @@ def fetch(ref: str, client_id: str = "", secret: str = "") -> Collection:
     return _from_embed(kind, sid)
 
 
+_SHORT_RE = re.compile(r"https?://spotify(?:\.app)?\.link/[^\s\"'»)]+")
+
+
+def is_short(text: str) -> bool:
+    """¿Lleva un enlace corto de Spotify (spotify.link/…)? No dice a qué apunta hasta abrirlo."""
+    return bool(_SHORT_RE.search(text or ""))
+
+
+def full_link(text: str) -> str:
+    """El enlace entero al que lleva uno corto; si no lo hay, el texto tal cual."""
+    m = _SHORT_RE.search(text or "")
+    if m is None:
+        return text
+    html = _get(m.group(0)).decode("utf-8", "replace")
+    full = re.search(r"https://open\.spotify\.com/(?:intl-[a-z-]+/)?(?:track|album|playlist|user|artist)/[^\s\"'&?#<\\]+", html)
+    if full is None:
+        raise SpotifyError("Ese enlace corto de Spotify ya no lleva a ningún sitio")
+    return full.group(0)
+
+
 def current(ref: str, have: int = 0, client_id: str = "", secret: str = "", covers: bool = False) -> Collection:
     """Cómo está ahora una playlist, para mantener igual la copia. `have`: canciones que tenía la última vez.
 
@@ -391,11 +411,12 @@ def search_link(name: str, app: bool = False) -> str:
     return f"spotify:search:{q}" if app else f"https://open.spotify.com/search/{q}/users"
 
 
-def find_users(name: str, known: dict[str, str] | None = None) -> list[Profile]:
+def find_users(name: str, known: dict[str, str] | None = None, found_ids: Iterable[str] = ()) -> list[Profile]:
     """Perfiles públicos que encajan con un nombre (o usuario), para reconocer el propio por la foto.
 
     `known` son los que ya se abrieron por su enlace ({id: nombre}): así también salen por su nombre
     las cuentas con un código al azar, que de otra forma solo encuentra Spotify con la sesión iniciada.
+    `found_ids` son los que ha dado el buscador de Spotify a quien ha entrado: esos salen siempre.
     Solo los de nombre visible parecido: primero los que tienen playlists, y de ellos los más parecidos."""
     from concurrent.futures import ThreadPoolExecutor
 
@@ -411,13 +432,14 @@ def find_users(name: str, known: dict[str, str] | None = None) -> list[Profile]:
             return None
 
     mine = known_matches(name, known or {})
-    guesses = list(dict.fromkeys([*sorted(mine, key=lambda u: -mine[u])[:5], *username_guesses(name)]))
+    theirs = list(dict.fromkeys(found_ids))
+    guesses = list(dict.fromkeys([*sorted(mine, key=lambda u: -mine[u])[:5], *theirs, *username_guesses(name)]))
     with ThreadPoolExecutor(max_workers=4) as pool:
         found = [p for p in pool.map(look, guesses) if p is not None]
     if not found and problems:
         raise problems[0]  # sin red o limitando: no es que no exista
     name = name.strip().lstrip("@")
-    like = {p.id: max(_likeness(name, p), 1 + mine.get(p.id, -1)) for p in found}
+    like = {p.id: max(_likeness(name, p), 1 + mine.get(p.id, -1), 0.01 * (p.id in theirs)) for p in found}
     rank = {uid: i for i, uid in enumerate(guesses)}
     return sorted((p for p in found if like[p.id] > 0),
                   key=lambda p: (not p.playlists, -like[p.id], p.thumb is None, rank[p.id]))
