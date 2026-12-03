@@ -31,7 +31,7 @@ from BeatShell.waveform import RATE, Waveform  # noqa: E402
 from beatshell_desktop import app as A  # noqa: E402
 from beatshell_desktop import glass, logo, mixes, shortcuts, style, system, workers  # noqa: E402
 from beatshell_desktop.settings import PATH, DesktopSettings  # noqa: E402
-from beatshell_desktop.shell import App, Shell  # noqa: E402
+from beatshell_desktop.shell import App, Shell, set_font  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -158,6 +158,7 @@ class Window(unittest.TestCase):
                       for i in range(30)], 0)
         cls.app = App(["test"])
         cls.app.setStyle("Fusion")
+        set_font(cls.app)
         workers.init()
         patches = [mock.patch("BeatShell.audio_process.AudioEngine", FakeEngine),
                    mock.patch("BeatShell.art.cover_bytes", return_value=None),

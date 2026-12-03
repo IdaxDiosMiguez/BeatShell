@@ -44,6 +44,7 @@ jobs:
       - name: Pruebas
         env:
           QT_QPA_PLATFORM: offscreen
+          QT_QPA_FONTDIR: ${{ runner.os == 'Windows' && 'C:\Windows\Fonts' || '' }}  # sin pantalla, Qt no las busca solo
         run: |
           python -m unittest discover tests
           python -m unittest discover desktop/tests

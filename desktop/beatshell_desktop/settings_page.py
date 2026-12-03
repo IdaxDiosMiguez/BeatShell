@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
 from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QFont, QFontMetrics
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -243,8 +243,9 @@ class SettingsPage(QScrollArea):
 
     def _downloads(self) -> None:
         lay = self._section("Descargas")
-        self.dir_btn = QPushButton(self._short(self.cfg.download_dir))
-        self.dir_btn.setToolTip(self.cfg.download_dir)
+        self.dir_btn = QPushButton()
+        self.dir_btn.setMaximumWidth(300)
+        self._show_dir()
         self.dir_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.dir_btn.clicked.connect(self._pick_dir)
         self._row(lay, "Carpeta", self.dir_btn, "Cada playlist o álbum va en su propia subcarpeta.")
@@ -259,12 +260,15 @@ class SettingsPage(QScrollArea):
         conc.valueChanged.connect(self._set_conc)
         self._row(lay, "Descargas a la vez", conc, "Se aplica la próxima vez que abras BeatShell.")
 
-    @staticmethod
-    def _short(path: str) -> str:
-        p = str(Path(path).expanduser())
-        home = str(Path.home())
-        p = "~" + p[len(home):] if p.startswith(home) else p
-        return p if len(p) <= 34 else "…" + p[-33:]
+    def _show_dir(self) -> None:
+        """La ruta, sin el principio si no cabe."""
+        p, home = str(Path(self.cfg.download_dir).expanduser()), str(Path.home())
+        self.dir_btn.setToolTip(p)
+        font = QFont(self.font())
+        font.setPixelSize(14)
+        font.setWeight(QFont.Weight.DemiBold)
+        self.dir_btn.setText(QFontMetrics(font).elidedText("~" + p[len(home):] if p.startswith(home) else p,
+                                                           Qt.TextElideMode.ElideLeft, 250))
 
     def _pick_dir(self) -> None:
         path = QFileDialog.getExistingDirectory(self, "Carpeta de descargas",
@@ -273,8 +277,7 @@ class SettingsPage(QScrollArea):
             return
         self.cfg.download_dir = path
         self._save_cfg()
-        self.dir_btn.setText(self._short(path))
-        self.dir_btn.setToolTip(path)
+        self._show_dir()
         self.shell.player._ensure_download_folder()
         self.shell.player.library_changed.emit()
 

@@ -389,6 +389,13 @@ class Shell(QObject):
                 ("YouTube", memory.rss_mb(yt) if yt else None)]
 
 
+def set_font(app: QApplication) -> None:
+    if sys.platform == "win32":
+        f = QFont("Segoe UI")
+        f.setPointSizeF(9.5)
+        app.setFont(f)
+
+
 def run(argv: list[str]) -> int:
     App.setApplicationName("BeatShell")
     App.setApplicationDisplayName("BeatShell")
@@ -402,10 +409,7 @@ def run(argv: list[str]) -> int:
     if not os.environ.get("BEATSHELL_SELFTEST") and Shell.forward_to_running(initial, background):
         return 0  # ya había uno abierto: se lo hemos pasado
     app.setStyle("Fusion")
-    if sys.platform == "win32":
-        f = QFont("Segoe UI")
-        f.setPointSizeF(9.5)
-        app.setFont(f)
+    set_font(app)
     workers.init()
     shell = Shell(app, initial)
     app.setWindowIcon(shell.icon())
