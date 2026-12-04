@@ -113,7 +113,7 @@ class Page(QWidget):
         self.list = lst
         outer = QVBoxLayout(self)
         outer.setContentsMargins(22, 0, 4, 0)
-        outer.addWidget(lst)
+        outer.addWidget(lst, 1)  # sin esto, la cabecera fija de Descargas se queda con media ventana
         self.head = QWidget()
         lay = QVBoxLayout(self.head)
         lay.setContentsMargins(8, TOP + TOP_H + 22, 18, 4)
@@ -719,7 +719,6 @@ class MainWindow(QMainWindow):
         self.b_prev.set_state(False, tip=tip("Anterior", "prev"))
         self.b_next.set_state(False, tip=tip("Siguiente", "next"))
         self.b_shuffle.setToolTip(tip("Aleatorio", "shuffle"))
-        self.b_vol.setToolTip(tip("Silenciar", "mute"))
         self.b_game.set_state(False, tip=tip("Modo gaming: cierra la ventana y la música casi no gasta", "gaming"))
         self.b_bg.set_state(False, tip=tip("Segundo plano: cierra la ventana y sigue sonando", "background"))
         self._on_state()
@@ -842,16 +841,22 @@ class MainWindow(QMainWindow):
         self.b_repeat.set_state(rep != "off", "repeat-one" if rep == "one" else "repeat",
                                 tip({"off": "Repetir: no", "all": "Repetir: toda la cola",
                                      "one": "Repetir: esta canción"}[rep], "repeat"))
-        vol = 0 if pl.muted else pl.volume
-        self.vol.set_fraction(vol / 100)
-        arrows = " ".join(k for k in (self.shell.keys.text("louder"), self.shell.keys.text("quieter")) if k)
-        self.vol.setToolTip(f"Volumen {vol} %  ·  rueda del ratón" + (f" o {arrows}" if arrows else ""))
-        self.b_vol.set_state(False, "mute" if vol == 0 else "volume-low" if vol < 45 else "volume")
+        self.show_volume(self.vol, self.b_vol)
         self.b_eq.set_state(pl.cfg.eq_preset != eq.DEFAULT, tip=tip(f"Ecualizador: {pl.cfg.eq_preset}", "eq"))
         self.b_dj.set_state(pl.cfg.dj_mode, tip=tip("Modo DJ: fundidos, volumen igualado y radio infinita", "dj"))
         if self.eq_panel.isVisible():
             self.eq.sync()
         self._mark_playing()
+
+    def show_volume(self, bar: Bar, button: Toggle) -> int:
+        """Pone al día una barra de volumen y su altavoz (el reproductor y «Sonando» tienen cada uno los suyos)."""
+        vol, keys = 0 if self.player.muted else self.player.volume, self.shell.keys
+        bar.set_fraction(vol / 100)
+        arrows = " ".join(k for k in (keys.text("louder"), keys.text("quieter")) if k)
+        bar.setToolTip(f"Volumen {vol} %  ·  rueda del ratón" + (f" o {arrows}" if arrows else ""))
+        button.set_state(False, "mute" if vol == 0 else "volume-low" if vol < 45 else "volume",
+                         keys.tip("Silenciar", "mute"))
+        return vol
 
     def _on_position(self, pos: float, dur) -> None:  # noqa: ANN001
         if not self.bar.isVisible():

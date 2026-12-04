@@ -386,11 +386,18 @@ class HomePage(QWidget):
         self.b_queue = Toggle(theme, "queue", "Ver la cola")
         self.b_tint = Toggle(theme, "drop", "Toda la app con los colores de la portada")
         self.capsule = Capsule(theme, self.b_like, self.b_shuffle, self.b_repeat, self.b_eq, self.b_dj, self.b_tint, self.b_queue)
-        for w in (self.seek, self.l_pos, self.l_dur, self.b_prev, self.b_next, self.b_play, self.capsule):
+        self.b_vol = Toggle(theme, "volume", "Silenciar", 34, 34, 19)
+        self.vol = Bar(theme, live=True, gradient=False, wheel_step=0.05)
+        self.l_vol = QLabel("", objectName="time")
+        self.l_vol.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        for w in (self.seek, self.l_pos, self.l_dur, self.b_prev, self.b_next, self.b_play,
+                  self.b_vol, self.vol, self.l_vol, self.capsule):
             w.setParent(self)
         self.b_prev.clicked.connect(player.prev)
         self.b_next.clicked.connect(player.next)
         self.b_play.clicked.connect(player.toggle_pause)
+        self.b_vol.clicked.connect(player.toggle_mute)
+        self.vol.seek.connect(lambda f: player.set_volume(int(round(f * 100))))
         self.b_shuffle.clicked.connect(player.toggle_shuffle)
         self.b_repeat.clicked.connect(player.cycle_repeat)
         self.b_dj.clicked.connect(player.toggle_dj)
@@ -421,6 +428,7 @@ class HomePage(QWidget):
         self.b_play.set_icon_name("pause" if on else "play")
         self.b_play.set_loading(pl.loading is not None)
         self.seek.set_loading(pl.loading is not None)
+        self.l_vol.setText(f"{self.win.show_volume(self.vol, self.b_vol)} %")
         self.b_shuffle.set_state(pl.queue.shuffle)
         self._on_like()
         rep = pl.queue.repeat
@@ -539,7 +547,7 @@ class HomePage(QWidget):
         self.update(self._bars_rect().adjusted(0, -4, 0, 2).toAlignedRect())
 
     # ------------------------------------------------------------ geometría
-    _BELOW = 100 + 58 + 84 + 62  # textos, progreso, controles y cápsula
+    _BELOW = 100 + 58 + 84 + 38 + 62  # textos, progreso, controles, volumen y cápsula
 
     def _cover_size(self) -> float:
         return max(120.0, min(430.0, self.height() - self._BELOW - 92, self.width() - 120))
@@ -573,8 +581,12 @@ class HomePage(QWidget):
         self.b_play.move(cx - self.b_play.width() // 2, cy - self.b_play.height() // 2)
         for b, dx in ((self.b_prev, -96), (self.b_next, 96)):
             b.move(cx + dx - b.width() // 2, cy - b.height() // 2)
+        vy = cy + 42 + 8
+        self.b_vol.move(int(x) - 8, vy)  # el dibujo del altavoz, a ras de la columna
+        self.l_vol.setGeometry(int(x + w) - 44, vy, 44, 34)
+        self.vol.setGeometry(int(x) + 26, vy + 7, int(w) - 26 - 44, 20)
         self.capsule.adjustSize()
-        self.capsule.move(cx - self.capsule.width() // 2, cy + 42 + 16)
+        self.capsule.move(cx - self.capsule.width() // 2, vy + 34 + 12)
 
     # ------------------------------------------------------------ Qt
     def resizeEvent(self, e) -> None:  # noqa: ANN001, N802

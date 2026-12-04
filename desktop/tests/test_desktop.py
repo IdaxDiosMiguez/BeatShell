@@ -219,6 +219,12 @@ class Window(unittest.TestCase):
         self.assertLess(bottom, self.win.bar.y() + glass.SHADOW)
         bar.setValue(0)
 
+    def test_downloads_header_leaves_the_room_to_the_list(self):
+        win = self.shell.win
+        win.show_page(A.DOWNLOADS)
+        wait(0.1)
+        self.assertEqual(win.p_dl.head.height(), win.p_dl.head.sizeHint().height())
+
     def test_nothing_overflows_at_the_minimum_size(self):
         self.win.resize(self.win.minimumSize())
         for page in (A.QUEUE, A.SEARCH, A.DOWNLOADS, A.SETTINGS, A.HOME):
@@ -566,6 +572,27 @@ class Window(unittest.TestCase):
             self.assertGreaterEqual(look.call_count, 1)
             self.assertLessEqual(look.call_count, 6)
         self.win.q_list.verticalScrollBar().setValue(0)
+
+    def test_volume_in_now_playing(self):
+        home, pl = self.win.home, self.player
+        self.addCleanup(pl.set_volume, pl.volume)
+        self.win.show_page(A.HOME)
+        wait(0.05)
+        y = home.vol.height() // 2
+        QTest.mouseClick(home.vol, Qt.MouseButton.LeftButton, pos=QPoint(home.vol.width() // 2, y))
+        self.assertAlmostEqual(pl.volume, 50, delta=1)
+        self.assertEqual(home.l_vol.text(), f"{pl.volume} %")
+        self.assertAlmostEqual(self.win.vol.fraction, 0.5, delta=0.02)  # y la del reproductor, igual
+        home.b_vol.click()
+        self.assertTrue(pl.muted)
+        self.assertEqual((home.l_vol.text(), home.b_vol._icon), ("0 %", "mute"))
+        home.b_vol.click()
+        self.assertEqual(home.l_vol.text(), f"{pl.volume} %")
+        self.win.resize(self.win.minimumSize())
+        wait(0.05)
+        self.assertLess(home.b_play.geometry().bottom(), home.vol.y())
+        self.assertLess(home.b_vol.geometry().bottom(), home.capsule.y())
+        self.assertLessEqual(home.capsule.geometry().bottom(), home.height())
 
     def test_spectrum_stops_when_nobody_looks(self):
         self.win.show_page(A.HOME)
