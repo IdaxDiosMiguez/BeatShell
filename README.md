@@ -3,7 +3,7 @@
 Reproductor de música para la terminal, con estética **pixel art**: portadas pixeladas,
 logo en fuente de 5×5, visualizador de espectro en tiempo real y temas de color retro.
 
-- **YouTube** como un bot de Discord: escribe lo que quieras oír y suena. También vídeos y playlists por enlace.
+- **YouTube**: escribe lo que quieras oír y suena. También vídeos y playlists por enlace.
 - **Spotify**: pega un enlace de canción, álbum o playlist; cada canción se busca en YouTube y se reproduce.
 - **Archivos locales**: MP3, FLAC, M4A, OGG, Opus, WAV… organizados en bibliotecas (carpetas).
 - **Descargas a MP3** de canciones, playlists de YouTube y playlists/álbumes de Spotify, con título,
