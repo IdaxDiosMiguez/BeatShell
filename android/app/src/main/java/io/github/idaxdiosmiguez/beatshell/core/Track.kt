@@ -30,6 +30,8 @@ data class Track(
     val thumb: String? = null,
     val trackNo: Int? = null,
     val uid: String = newUid(),
+    /** En la cola: playlist de la que viene, para sus transiciones. */
+    val mix: String? = null,
 ) {
     val videoId: String? get() = youtubeId(url)
     val isLocal: Boolean get() = path != null
@@ -66,6 +68,7 @@ data class Track(
         thumb?.let { put("thumb", it) }
         trackNo?.let { put("track_no", it) }
         put("uid", uid)
+        mix?.let { put("mix", it) }
     }
 
     /** URI que entiende el reproductor; `StreamResolver` traduce las beatshell:// al stream. */
@@ -106,17 +109,18 @@ data class Track(
         fun newUid(): String = UUID.randomUUID().toString().replace("-", "").take(12)
 
         fun fromJson(o: JSONObject): Track = Track(
-            title = o.optString("title", "Sin título"),
-            artist = o.optString("artist", ""),
-            album = o.optString("album", ""),
-            duration = if (o.has("duration") && !o.isNull("duration")) o.optDouble("duration") else null,
-            source = o.optString("source", YOUTUBE),
+            title = o.optStringOrNull("title") ?: "Sin título",
+            artist = o.optStringOrNull("artist") ?: "",
+            album = o.optStringOrNull("album") ?: "",
+            duration = o.optDouble("duration").takeIf { it.isFinite() && it > 0 },
+            source = o.optStringOrNull("source") ?: YOUTUBE,
             path = o.optStringOrNull("path"),
             url = o.optStringOrNull("url"),
             spotifyUri = o.optStringOrNull("spotify_uri"),
             thumb = o.optStringOrNull("thumb"),
             trackNo = if (o.has("track_no") && !o.isNull("track_no")) o.optInt("track_no") else null,
             uid = o.optStringOrNull("uid") ?: newUid(),
+            mix = o.optStringOrNull("mix"),
         )
 
         fun fromJson(s: String): Track = fromJson(JSONObject(s))
@@ -145,11 +149,11 @@ data class Collection(
         fun fromJson(s: String): Collection {
             val o = JSONObject(s)
             return Collection(
-                name = o.optString("name"),
+                name = o.optStringOrNull("name") ?: "Sin título",
                 tracks = Track.listFromJson(o.optJSONArray("tracks")),
                 kind = o.optString("kind", "search"),
                 source = o.optString("source", YOUTUBE),
-                owner = o.optString("owner", ""),
+                owner = o.optStringOrNull("owner") ?: "",
                 thumb = o.optStringOrNull("thumb"),
                 url = o.optStringOrNull("url"),
             )

@@ -11,10 +11,12 @@ from __future__ import annotations
 import base64
 import json
 import re
+import threading
 import time
 import urllib.parse
 import urllib.request
-from typing import Any
+from dataclasses import dataclass, field
+from typing import Any, Callable, Iterable
 
 from ..models import SPOTIFY, Track
 from . import Collection
@@ -30,17 +32,35 @@ class SpotifyError(RuntimeError):
     pass
 
 
-def _get(url: str, headers: dict[str, str] | None = None, data: bytes | None = None) -> bytes:
+class RateLimited(SpotifyError):
+    pass
+
+
+class NotFound(SpotifyError):
+    pass
+
+
+def _get(url: str, headers: dict[str, str] | None = None, data: bytes | None = None,
+         retries: int = 2) -> bytes:
     req = urllib.request.Request(url, data=data, headers={"User-Agent": _UA, **(headers or {})})
-    try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            return resp.read()
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            raise SpotifyError("Spotify no encuentra ese enlace (¿es privado?)") from None
-        raise SpotifyError(f"Spotify respondió con error {exc.code}") from None
-    except urllib.error.URLError as exc:
-        raise SpotifyError(f"No se pudo conectar con Spotify: {exc.reason}") from None
+    for attempt in range(retries + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                raise NotFound("Spotify no encuentra ese enlace (¿es privado?)") from None
+            if exc.code == 429:  # demasiadas peticiones seguidas: esperamos un poco y otra vez
+                if attempt < retries:
+                    wait = exc.headers.get("Retry-After") if exc.headers else None
+                    time.sleep(min(float(wait or 0) or 2.0 * (attempt + 1) ** 2, 10))
+                    continue
+                raise RateLimited("Spotify está limitando las peticiones: espera un minuto y "
+                                  "vuelve a intentarlo") from None
+            raise SpotifyError(f"Spotify respondió con error {exc.code}") from None
+        except urllib.error.URLError as exc:
+            raise SpotifyError(f"No se pudo conectar con Spotify: {exc.reason}") from None
+    raise SpotifyError("Spotify no respondió")
 
 
 def _artists(subtitle: str) -> str:
@@ -62,7 +82,10 @@ def _from_embed(kind: str, sid: str) -> Collection:
     if not m:
         raise SpotifyError("Spotify cambió su página; configura credenciales de API")
     try:
-        ent = json.loads(m.group(1))["props"]["pageProps"]["state"]["data"]["entity"]
+        page = json.loads(m.group(1))["props"]["pageProps"]
+        if page.get("status") == 404:  # borrada o privada: la página llega igual, pero sin nada
+            raise NotFound("Spotify no encuentra ese enlace (¿es privado?)")
+        ent = page["state"]["data"]["entity"]
     except (KeyError, ValueError, TypeError):
         raise SpotifyError("No se pudo leer el contenido de Spotify") from None
 
@@ -192,3 +215,378 @@ def fetch(ref: str, client_id: str = "", secret: str = "") -> Collection:
         except SpotifyError:
             pass  # p. ej. playlists editoriales bloqueadas en la API → probamos el embed
     return _from_embed(kind, sid)
+
+
+_SHORT_RE = re.compile(r"https?://spotify(?:\.app)?\.link/[^\s\"'»)]+")
+
+
+def is_short(text: str) -> bool:
+    """¿Lleva un enlace corto de Spotify (spotify.link/…)? No dice a qué apunta hasta abrirlo."""
+    return bool(_SHORT_RE.search(text or ""))
+
+
+def full_link(text: str) -> str:
+    """El enlace entero al que lleva uno corto; si no lo hay, el texto tal cual."""
+    m = _SHORT_RE.search(text or "")
+    if m is None:
+        return text
+    html = _get(m.group(0)).decode("utf-8", "replace")
+    full = re.search(r"https://open\.spotify\.com/(?:intl-[a-z-]+/)?(?:track|album|playlist|user|artist)/[^\s\"'&?#<\\]+", html)
+    if full is None:
+        raise SpotifyError("Ese enlace corto de Spotify ya no lleva a ningún sitio")
+    return full.group(0)
+
+
+def current(ref: str, have: int = 0, client_id: str = "", secret: str = "", covers: bool = False) -> Collection:
+    """Cómo está ahora una playlist, para mantener igual la copia. `have`: canciones que tenía la última vez.
+
+    Nunca devuelve una lista que no se pueda comparar: ni vacía por un fallo, ni cortada por el
+    límite de la página pública (parecería que se han borrado las demás)."""
+    col = fetch(ref, client_id, secret)
+    if not col.tracks and have > 1:
+        raise SpotifyError("Spotify ha devuelto la playlist vacía")
+    if len(col.tracks) == EMBED_LIMIT < have:
+        raise SpotifyError(f"Sin credenciales de API, Spotify solo deja leer {EMBED_LIMIT} canciones")
+    if covers:
+        fill_covers(col.tracks)
+    return col
+
+
+# ------------------------------------------------------------------ perfiles
+# La página pública de un perfil solo trae sus primeras 10 playlists públicas (el resto lo
+# carga la web con sesión). Con credenciales de API se leen todas.
+PROFILE_LIMIT = 10
+_MOBILE_UA = (
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
+    "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+)
+
+
+@dataclass
+class Profile:
+    id: str
+    name: str
+    playlists: list[tuple[str, str]] = field(default_factory=list)  # ('playlist:ID', nombre)
+    total: int = 0  # playlists públicas que tiene (puede ser más de las que se leyeron)
+    thumb: str | None = None  # foto de perfil
+    covers: dict[str, str] = field(default_factory=dict)  # 'playlist:ID' → portada
+
+    @property
+    def url(self) -> str:
+        return f"https://open.spotify.com/user/{urllib.parse.quote(self.id)}"
+
+
+def _profile_page(uid: str) -> Profile:
+    html = _get(f"https://open.spotify.com/user/{urllib.parse.quote(uid)}",
+                headers={"User-Agent": _MOBILE_UA}).decode("utf-8", "replace")
+    name, playlists, total, thumb, covers = uid, [], 0, None, {}
+    m = re.search(r'<script id="initialState"[^>]*>(.*?)</script>', html, re.S)
+    if m:
+        try:
+            raw = m.group(1).strip()
+            state = json.loads(raw if raw.startswith("{") else base64.b64decode(raw))
+            items = state["entities"]["items"]
+        except (KeyError, ValueError, TypeError):
+            items = {}
+        user = items.get(f"spotify:user:{uid}") or next(
+            (v for v in items.values() if isinstance(v, dict) and v.get("__typename") == "User"), None)
+        if user:
+            name = user.get("name") or uid
+            thumb = _best_image((user.get("avatar") or {}).get("sources"))
+            if thumb and "scdn.co" not in thumb:
+                thumb = None  # fotos de Facebook: enlaces firmados que caducan
+            pub = user.get("publicPlaylistsV2") or {}
+            for it in pub.get("items") or []:
+                data = it.get("data") or {}
+                uri = data.get("uri") or it.get("_uri") or ""
+                if uri.startswith("spotify:playlist:"):
+                    ref = f"playlist:{uri.rsplit(':', 1)[1]}"
+                    playlists.append((ref, data.get("name") or "Playlist"))
+                    images = (data.get("images") or {}).get("items") or [{}]
+                    if cover := _best_image(images[0].get("sources")):
+                        covers[ref] = cover
+            total = pub.get("totalCount") or len(playlists)
+    if not playlists:  # si cambian el formato, al menos los enlaces de la página
+        seen = dict.fromkeys(re.findall(r'href="/playlist/([A-Za-z0-9]{22})"', html))
+        playlists = [(f"playlist:{pid}", "Playlist") for pid in seen]
+        total = max(total, len(playlists))
+    if not m and not playlists:
+        raise SpotifyError("No se pudo leer ese perfil de Spotify")
+    return Profile(id=uid, name=name, playlists=playlists, total=total, thumb=thumb, covers=covers)
+
+
+def _profile_api(uid: str, client_id: str, secret: str) -> Profile:
+    tok = _token(client_id, secret)
+    q = urllib.parse.quote(uid)
+    user = _api(f"users/{q}", tok)
+    page = _api(f"users/{q}/playlists?limit=50", tok)
+    playlists, covers = [], {}
+    while True:
+        for p in page.get("items") or []:
+            # La API también devuelve las playlists que sigue: nos quedamos con las suyas.
+            if p and p.get("id") and ((p.get("owner") or {}).get("id") or "").lower() == uid.lower():
+                playlists.append((f"playlist:{p['id']}", p.get("name") or "Playlist"))
+                if cover := _best_image(p.get("images")):
+                    covers[f"playlist:{p['id']}"] = cover
+        if not page.get("next"):
+            break
+        page = _api(page["next"], tok)
+    imgs = user.get("images") or []
+    return Profile(id=uid, name=user.get("display_name") or uid, playlists=playlists,
+                   total=len(playlists), thumb=_best_image(imgs), covers=covers)
+
+
+def user_playlists(uid: str, client_id: str = "", secret: str = "") -> Profile:
+    """Playlists públicas de un perfil (todas con credenciales; si no, las 10 primeras)."""
+    if client_id and secret:
+        try:
+            return _profile_api(uid, client_id, secret)
+        except SpotifyError:
+            pass
+    try:
+        return _profile_page(uid)
+    except NotFound:
+        raise SpotifyError(f"No hay ningún usuario «{uid}» en Spotify. Tiene que ser el nombre de usuario "
+                           "(en Spotify: Ajustes → Cuenta), no el nombre que se ve en el perfil") from None
+
+
+def _plain(text: str) -> str:
+    """Minúsculas y sin acentos, para comparar nombres."""
+    import unicodedata
+
+    return "".join(c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c))
+
+
+def _likeness(name: str, prof: Profile) -> float:
+    """Cuánto se parece el nombre visible de un perfil al buscado (0 = nada que ver, 1 = igual)."""
+    from difflib import SequenceMatcher
+
+    want, shown = _plain(name).split(), _plain(prof.name)
+    a, b = "".join(want), "".join(shown.split())
+    if a == b:
+        return 1.0
+    if len(want) == 1 and a == _plain(prof.id):
+        return 0.9  # ha escrito el usuario tal cual: es ese, se llame como se llame
+    if not (a in b or (len(b) > 2 and b in a) or any(len(w) > 2 and w in shown for w in want)):
+        return 0.0
+    return SequenceMatcher(None, a, b).ratio() * 0.9
+
+
+def username_guesses(name: str, limit: int = 10) -> list[str]:
+    """Nombres de usuario probables para un nombre visible: «Lola Marín» → lolamarin, lola.marin…
+
+    Spotify no deja buscar personas sin cuenta, pero en muchas el usuario sale del nombre. (Las más
+    nuevas llevan un código al azar: para esas hace falta el enlace del perfil.)
+    """
+    raw = " ".join((name or "").strip().lstrip("@").lower().split())
+    if not raw or re.search(r"[/?#&:]", raw):
+        return []
+    out: list[str] = []
+    for text in (raw, _plain(raw)):
+        words = text.split()
+        for sep in ("", ".", "_", "-"):
+            out.append(sep.join(words))
+        if len(words) > 1:
+            out += [words[0] + words[-1], words[-1] + words[0], words[0][0] + words[-1], words[0] + words[-1][0]]
+    return [u for u in dict.fromkeys(out) if 2 <= len(u) <= 64][:limit]
+
+
+def known_matches(name: str, known: dict[str, str]) -> dict[str, float]:
+    """De los perfiles ya abiertos ({id: nombre}), los que se parecen al nombre; perdona erratas."""
+    from difflib import SequenceMatcher
+
+    want = "".join(_plain(name).split()).lstrip("@")
+    out = {}
+    for uid, shown in known.items():
+        have = "".join(_plain(shown).split())
+        ratio = SequenceMatcher(None, want, have).ratio()
+        if want and have and (ratio >= 0.7 or (len(want) > 2 and want in have)):
+            out[uid] = ratio
+    return out
+
+
+def search_link(name: str, app: bool = False) -> str:
+    """Enlace para buscar a una persona en Spotify, con la sesión de quien lo abre."""
+    q = urllib.parse.quote(" ".join(name.split()).lstrip("@"), safe="")
+    return f"spotify:search:{q}" if app else f"https://open.spotify.com/search/{q}/users"
+
+
+def find_users(name: str, known: dict[str, str] | None = None, found_ids: Iterable[str] = ()) -> list[Profile]:
+    """Perfiles públicos que encajan con un nombre (o usuario), para reconocer el propio por la foto.
+
+    `known` son los que ya se abrieron por su enlace ({id: nombre}): así también salen por su nombre
+    las cuentas con un código al azar, que de otra forma solo encuentra Spotify con la sesión iniciada.
+    `found_ids` son los que ha dado el buscador de Spotify a quien ha entrado: esos salen siempre.
+    Solo los de nombre visible parecido: primero los que tienen playlists, y de ellos los más parecidos."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    problems: list[SpotifyError] = []
+
+    def look(uid: str) -> Profile | None:
+        try:
+            return _profile_page(uid)
+        except NotFound:
+            return None
+        except SpotifyError as exc:
+            problems.append(exc)
+            return None
+
+    mine = known_matches(name, known or {})
+    theirs = list(dict.fromkeys(found_ids))
+    guesses = list(dict.fromkeys([*sorted(mine, key=lambda u: -mine[u])[:5], *theirs, *username_guesses(name)]))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        found = [p for p in pool.map(look, guesses) if p is not None]
+    if not found and problems:
+        raise problems[0]  # sin red o limitando: no es que no exista
+    name = name.strip().lstrip("@")
+    like = {p.id: max(_likeness(name, p), 1 + mine.get(p.id, -1), 0.01 * (p.id in theirs)) for p in found}
+    rank = {uid: i for i, uid in enumerate(guesses)}
+    return sorted((p for p in found if like[p.id] > 0),
+                  key=lambda p: (not p.playlists, -like[p.id], p.thumb is None, rank[p.id]))
+
+
+@dataclass
+class ImportResult:
+    collections: list[Collection]
+    profile: Profile | None = None
+    failed: list[str] = field(default_factory=list)  # playlists que no se pudieron leer
+
+
+def import_link(text: str, client_id: str = "", secret: str = "",
+                progress: Callable[[int, int, str], None] | None = None) -> ImportResult:
+    """Lee lo necesario para importar un enlace de Spotify a la biblioteca.
+
+    Admite playlists, álbumes y perfiles (todas sus playlists públicas). `progress(i, n,
+    nombre)` se llama antes de leer cada playlist de un perfil.
+    """
+    from . import classify
+
+    kind, value = classify(text)
+    if kind == "spotify":
+        if value.startswith("track:"):
+            raise SpotifyError("Ese enlace es de una canción: pega el de una playlist, "
+                               "un álbum o un perfil")
+        col = fetch(value, client_id, secret)
+        if not col.tracks:
+            raise SpotifyError("Esa playlist no tiene canciones disponibles")
+        fill_covers(col.tracks)
+        return ImportResult([col])
+    if kind != "spotify_user":
+        raise SpotifyError("Pega un enlace de Spotify: de una playlist, un álbum o un perfil")
+    prof = user_playlists(value, client_id, secret)
+    if not prof.playlists:
+        raise SpotifyError(f"«{prof.name}» no tiene playlists públicas")
+    out = import_playlists(prof.playlists, client_id, secret, progress)
+    out.profile = prof
+    if not out.collections:
+        raise SpotifyError(f"No se pudo leer ninguna playlist de «{prof.name}»")
+    return out
+
+
+def import_playlists(refs: list[tuple[str, str]], client_id: str = "", secret: str = "",
+                     progress: Callable[[int, int, str], None] | None = None) -> ImportResult:
+    """Lee unas cuantas playlists, como las de `Profile.playlists`: [('playlist:ID', nombre), …]."""
+    out = ImportResult([])
+    for i, (ref, name) in enumerate(refs):
+        if progress:
+            progress(i, len(refs), name)
+        try:
+            col = fetch(ref, client_id, secret)
+        except RateLimited:
+            time.sleep(3)  # una pausa y se sigue con la siguiente
+            out.failed.append(name)
+            continue
+        except SpotifyError:
+            out.failed.append(name)
+            continue
+        if col.tracks:
+            out.collections.append(col)
+        else:
+            out.failed.append(name)
+    # Las portadas, al final: si Spotify limita las peticiones solo se pierden portadas.
+    fill_covers([t for c in out.collections for t in c.tracks])
+    return out
+
+
+def _cover(uri: str, stop: "threading.Event") -> str | None:
+    if stop.is_set():
+        return None
+    q = urllib.parse.quote(uri, safe="")
+    try:
+        data = json.loads(_get(f"https://open.spotify.com/oembed?url={q}", retries=0))
+    except RateLimited:
+        stop.set()  # Spotify pide calma: las demás se quedan sin portada propia
+        return None
+    except (SpotifyError, ValueError):
+        return None
+    url = data.get("thumbnail_url") or ""
+    # Mismo id de imagen en el CDN de siempre y a 640 px.
+    m = re.search(r"/image/([0-9a-f]{40})$", url)
+    return f"https://i.scdn.co/image/{m.group(1).replace('ab67616d00001e02', 'ab67616d0000b273')}" \
+        if m else (url or None)
+
+
+_COVERS: dict[str, str] | None = None
+_COVERS_LOCK = threading.Lock()
+
+
+def _covers_path():  # noqa: ANN202
+    try:
+        from ..config import CACHE_DIR
+
+        return CACHE_DIR / "spotify_covers.json"
+    except Exception:  # noqa: BLE001 - sin carpeta de caché (p. ej. Android) no se guarda
+        return None
+
+
+def _known_covers() -> dict[str, str]:
+    global _COVERS
+    with _COVERS_LOCK:
+        if _COVERS is None:
+            _COVERS = {}
+            path = _covers_path()
+            try:
+                if path is not None and path.exists():
+                    _COVERS = json.loads(path.read_text("utf-8"))
+            except (OSError, ValueError):
+                _COVERS = {}
+        return _COVERS
+
+
+def fill_covers(tracks: list[Track], workers: int = 6) -> None:
+    """Pone a cada canción la portada de su álbum, como en Spotify.
+
+    El embed de una playlist no las trae; el oEmbed público de cada canción sí (~0,2 s cada
+    una, en paralelo). Se recuerdan en disco para no volver a pedirlas, y si Spotify empieza a
+    limitar las peticiones se deja de preguntar: esas canciones se quedan sin portada propia.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    known = _known_covers()
+    todo = []
+    for t in tracks:
+        if t.thumb or not t.spotify_uri:
+            continue
+        if t.spotify_uri in known:
+            t.thumb = known[t.spotify_uri]
+        else:
+            todo.append(t)
+    if not todo:
+        return
+    stop = threading.Event()
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        found = list(pool.map(lambda t: _cover(t.spotify_uri, stop), todo))
+    new = {t.spotify_uri: url for t, url in zip(todo, found) if url}
+    for t in todo:
+        t.thumb = new.get(t.spotify_uri)
+    if new:
+        with _COVERS_LOCK:
+            known.update(new)
+            path = _covers_path()
+            try:
+                if path is not None:
+                    tmp = path.with_suffix(".tmp")
+                    tmp.write_text(json.dumps(known), "utf-8")
+                    tmp.replace(path)
+            except OSError:
+                pass

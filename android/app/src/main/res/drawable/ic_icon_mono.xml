@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icono, paleta mono. Generado por android/tools/make_icons.py -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:pathData="M44,41.5L44,44L41.5,44L41.5,46.5L39,46.5L39,49L34,49L34,44L36.5,44L36.5,41.5L39,41.5L39,39L44,39L44,36.5L64,36.5L64,39L69,39L69,41.5L71.5,41.5L71.5,44L74,44L74,49L69,49L69,46.5L66.5,46.5L66.5,44L64,44L64,41.5z" />
+    <path android:fillColor="#8E8E9B" android:pathData="M39,71.5L31.5,71.5L31.5,69L29,69L29,51.5L31.5,51.5L31.5,49L39,49zM76.5,51.5L79,51.5L79,69L76.5,69L76.5,71.5L69,71.5L69,49L76.5,49z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M46.5,66.5L46.5,69L41.5,69L41.5,64L46.5,64L46.5,61.5L51.5,61.5L51.5,59L46.5,59L46.5,56.5L41.5,56.5L41.5,51.5L46.5,51.5L46.5,54L51.5,54L51.5,56.5L56.5,56.5L56.5,64L51.5,64L51.5,66.5L66.5,66.5L66.5,71.5L51.5,71.5L51.5,66.5z" />
+</vector>
