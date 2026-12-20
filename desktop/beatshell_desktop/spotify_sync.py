@@ -13,7 +13,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from BeatShell.sync import AUTO, playlist_ref
 
-from . import workers
+from . import spotify_web, workers
 
 if TYPE_CHECKING:
     from .player import Player
@@ -138,7 +138,8 @@ class SpotifySync(QObject):
 
         def run():  # noqa: ANN202
             try:
-                return spotify.current(ref, have, cfg.spotify_client_id, cfg.spotify_client_secret, covers)
+                return spotify.current(ref, have, cfg.spotify_client_id, cfg.spotify_client_secret, covers,
+                                       allow_cut=True)
             except spotify.NotFound:
                 return None
 
@@ -149,7 +150,15 @@ class SpotifySync(QObject):
 
         self.busy.add(pid)
         self.changed.emit(pid)
-        workers.run(run, done=lambda col: end(done, col), fail=lambda exc: end(fail, exc))
+        def whole(col) -> None:  # noqa: ANN001
+            # más de 100 canciones: el resto, de la web; nunca se compara una lista cortada
+            if spotify_web.is_cut(col) and have > len(col.tracks):
+                end(fail, spotify.SpotifyError(col.note or "Spotify solo ha dejado leer parte de la playlist"))
+            else:
+                end(done, col)
+
+        workers.run(run, done=lambda col: spotify_web.complete(col, whole) if col is not None else end(done, None),
+                    fail=lambda exc: end(fail, exc))
         return True
 
     def _check(self, pid: str, done: Callable, fail: Callable) -> bool:

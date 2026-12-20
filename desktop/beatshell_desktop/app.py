@@ -42,7 +42,7 @@ from BeatShell.models import Track, fmt_time
 from BeatShell.sources import Collection, classify
 from BeatShell.transitions import SHARE_EXT, is_shared, read_shared, share
 
-from . import logo, mixes, style, system, workers
+from . import logo, mixes, spotify_web, style, system, workers
 from .glass import SHADOW, Ambient, Backdrop, GlassMenu, GlassPanel, Sheet, ask_text, confirm
 from .home import EQ_H, EqPanel, HomePage
 from .player import PlayContext
@@ -979,6 +979,15 @@ class MainWindow(QMainWindow):
                 if single:
                     self.player.enqueue([col.tracks[0]])
                     return
+                if spotify_web.is_cut(col) and spotify_web.available():
+                    # más de 100 canciones: el resto se lee de la web de Spotify
+                    self._loading_results(f"Leyendo las {col.total} canciones…")
+                    spotify_web.complete(col, show, lambda n: self._loading_results(
+                        f"Leyendo canciones… {n}/{col.total}"))
+                    return
+                show(col)
+
+            def show(col: Collection) -> None:
                 self._show_results(col, False, seq)
                 if col.note:
                     self.toast.show_message(col.note, True)
@@ -1661,6 +1670,11 @@ class MainWindow(QMainWindow):
         def progress(i: int, n: int, name: str) -> None:
             workers.on_main(lambda: self.toast.show_message(f"Añadiendo {i + 1}/{n} · {name}"))
 
+        def read(res) -> None:  # noqa: ANN001
+            # las de más de 100 canciones, enteras desde la web de Spotify
+            spotify_web.complete_all(res.collections, lambda: done(res), lambda c, n: self.toast.show_message(
+                f"Leyendo «{c.name}»: {n}/{c.total}"))
+
         def done(res) -> None:  # noqa: ANN001
             if not res.collections:
                 self.toast.show_message("Spotify no ha dejado leerlas: están vacías o hay que esperar un minuto", True)
@@ -1678,7 +1692,7 @@ class MainWindow(QMainWindow):
             self.toast.show_message(msg, bool(res.failed))
 
         workers.run(spotify.import_playlists, refs, cfg.spotify_client_id, cfg.spotify_client_secret, progress,
-                    done=done, fail=lambda e: self.toast.show_message(f"No se pudo importar: {e}", True))
+                    done=read, fail=lambda e: self.toast.show_message(f"No se pudo importar: {e}", True))
 
     def _import_spotify(self, link: str) -> None:
         from BeatShell.sources import spotify
@@ -1694,9 +1708,14 @@ class MainWindow(QMainWindow):
             first = store.by_url(col.url)
             if first is not None:
                 self._select_collection(("pl", first.id))
-            self.toast.show_message(f"«{col.name}» {'actualizada' if updated else 'importada'}: {len(col.tracks)} canciones")
+            msg = f"«{col.name}» {'actualizada' if updated else 'importada'}: {len(col.tracks)} canciones"
+            self.toast.show_message(f"{msg}. {col.note}" if col.note else msg, bool(col.note))
 
-        workers.run(spotify.import_link, link, cfg.spotify_client_id, cfg.spotify_client_secret, done=done,
+        def read(res) -> None:  # noqa: ANN001
+            spotify_web.complete_all(res.collections, lambda: done(res), lambda c, n: self.toast.show_message(
+                f"Leyendo «{c.name}»: {n}/{c.total}"))
+
+        workers.run(spotify.import_link, link, cfg.spotify_client_id, cfg.spotify_client_secret, done=read,
                     fail=lambda e: self.toast.show_message(f"No se pudo importar: {e}", True))
 
     # ------------------------------------------------------------ menú de canciones

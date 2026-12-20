@@ -14,7 +14,7 @@ DESKTOP = HERE.parent
 ROOT = DESKTOP.parent
 VENDOR_BIN = HERE / "vendor" / "bin"
 ASSETS = DESKTOP / "beatshell_desktop" / "assets"
-VERSION = "0.4.1"
+VERSION = "0.5.0"
 
 datas = [(str(ASSETS), "beatshell_desktop/assets")]
 datas += collect_data_files("imageio_ffmpeg")  # ffmpeg empaquetado (si no hay uno en el sistema)
@@ -36,6 +36,7 @@ a = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
+    hookspath=[str(HERE / "hooks")],
     excludes=[
         "tkinter", "textual", "textual_image", "BeatShell.ui", "matplotlib", "IPython",
         "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtWebEngineCore", "PySide6.QtMultimedia",

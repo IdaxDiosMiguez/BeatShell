@@ -114,6 +114,21 @@ class Logic(unittest.TestCase):
         with mock.patch.object(spotify, "_get", return_value=b"<html></html>"):
             self.assertIsNone(spotify.playlist_total("a"))
 
+    def test_reads_the_rows_of_the_web_page(self):
+        raw = json.dumps({
+            "2": {"title": "We Belong", "id": "665Jxlgi1HamPKbW1vwzx4", "artists": ["Pat Benatar", " "],
+                  "album": "Tropico", "time": "3:41", "img": "https://i.scdn.co/image/ab67616d00004851ba70"},
+            "3": {"title": "", "id": "665Jxlgi1HamPKbW1vwzx5"}, "4": {"title": "Sin id", "id": ""}, "x": {}})
+        rows = spotify.page_rows(raw)
+        self.assertEqual(list(rows), [2])
+        t = rows[2]
+        self.assertEqual((t.artist, t.album, t.duration), ("Pat Benatar", "Tropico", 221.0))
+        self.assertEqual(t.spotify_uri, "spotify:track:665Jxlgi1HamPKbW1vwzx4")
+        self.assertEqual(t.thumb, "https://i.scdn.co/image/ab67616d0000b273ba70")
+        self.assertEqual(spotify.page_rows("no es json"), {})
+        self.assertEqual(spotify._clock("1:02:03"), 3723.0)
+        self.assertIsNone(spotify._clock("hace 4 semanas"))
+
 
 class Store(unittest.TestCase):
     def setUp(self):

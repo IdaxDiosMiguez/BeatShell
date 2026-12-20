@@ -401,6 +401,9 @@ def run(argv: list[str]) -> int:
     App.setApplicationDisplayName("BeatShell")
     App.setApplicationVersion(__version__)
     App.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
+    from . import spotify_web
+
+    spotify_web.prepare()  # el visor web tiene que estar listo antes que la app
     app = App(sys.argv[:1])
     if any(a in ("--salir", "--quit") for a in argv):
         return 0 if Shell.forward_to_running(None, "quit") else 1
@@ -423,6 +426,8 @@ def _selftest(shell: Shell, out: str) -> None:
     """Comprobación automática (CI): arranca, espera y escribe el estado del motor en `out`."""
     import json
 
+    from . import spotify_web
+
     def report() -> None:
         pl = shell.player
         eng = pl.engine
@@ -433,8 +438,19 @@ def _selftest(shell: Shell, out: str) -> None:
             "active": bool(eng and eng.active),
             "position": eng.position if eng else 0.0,
             "now": pl.queue.current.title if pl.queue.current else None,
+            "webview": spotify_web.available(),
+            "spotify_songs": read.get("songs"),
         }
         Path(out).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         shell.quit()
+
+    # Con BEATSHELL_SELFTEST_SPOTIFY=playlist:ID lee también una playlist larga (la web de Spotify).
+    read: dict = {}
+    ref = os.environ.get("BEATSHELL_SELFTEST_SPOTIFY")
+    if ref:
+        from BeatShell.sources import spotify
+
+        workers.run(spotify.fetch, ref, done=lambda col: spotify_web.complete(
+            col, lambda c: read.update(songs=len(c.tracks))))
 
     QTimer.singleShot(int(float(os.environ.get("BEATSHELL_SELFTEST_SECONDS", "8")) * 1000), report)

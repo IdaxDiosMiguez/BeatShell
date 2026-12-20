@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "BeatShell-Desktop"
-version = "0.4.1"
+version = "0.5.0"
 description = "BeatShell con ventana: reproductor de música limpio y rápido para macOS, Windows y Linux."
 requires-python = ">=3.10"
 license = { text = "GPL-2.0-only" }
@@ -15,6 +15,7 @@ authors = [
 dependencies = [
     "BeatShell",                 # el núcleo (audio, YouTube, Spotify, biblioteca): ../
     "PySide6-Essentials>=6.7",
+    "PySide6-Addons>=6.8",       # solo su visor web (QtWebView), para playlists largas de Spotify
 ]
 
 [project.optional-dependencies]

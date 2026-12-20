@@ -1,0 +1,136 @@
+"""Playlists de Spotify de más de 100 canciones, enteras y sin credenciales.
+
+Sin credenciales de API Spotify solo da las 100 primeras canciones de una playlist; su web, en
+cambio, las enseña todas aunque no haya sesión. Para esas (el núcleo sabe cuántas tiene de verdad:
+`Collection.total`) se abre la página con el visor web del sistema, sin enseñarla, y se baja por la
+lista leyendo las filas que pinta. El visor es el de cada sistema (WebKit en macOS, WebView2 en
+Windows): no hace falta meter un navegador entero en la app. En Linux no hay y se quedan en 100.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import sys
+import time
+from typing import Any, Callable
+
+from PySide6.QtCore import QObject, QTimer, QUrl
+
+from BeatShell.sources import Collection
+from BeatShell.sources.spotify import PAGE_STEP_JS, PAGE_TOP_JS, page_rows
+
+log = logging.getLogger(__name__)
+
+_READY = False
+_LIVE: set["_Reader"] = set()  # lecturas en marcha (si no, Python las recoge a medias)
+_SAFARI = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+           "(KHTML, like Gecko) Version/17.0 Safari/605.1.15")
+
+
+def prepare() -> None:
+    """Deja listo el visor web. Tiene que llamarse antes de crear la QApplication."""
+    global _READY
+    if sys.platform not in ("darwin", "win32"):
+        return
+    # El del sistema («native»: WebKit o WebView2), no el de WebEngine, que no se empaqueta.
+    os.environ.setdefault("QT_WEBVIEW_PLUGIN", "native")
+    try:
+        from PySide6.QtWebView import QtWebView
+
+        QtWebView.initialize()
+        _READY = True
+    except Exception as exc:  # noqa: BLE001 - sin visor, las playlists largas se quedan en 100
+        log.warning("Sin visor web: %s", exc)
+
+
+def available() -> bool:
+    return _READY
+
+
+def is_cut(col: Collection | None) -> bool:
+    """¿Es una playlist de Spotify que se quedó en las 100 primeras?"""
+    return (col is not None and col.source == "spotify" and col.kind == "playlist"
+            and col.total > len(col.tracks) and bool(col.url))
+
+
+class _Reader(QObject):
+    def __init__(self, url: str, total: int, done: Callable[[list], None],
+                 progress: Callable[[int], None] | None) -> None:
+        super().__init__()
+        from PySide6.QtWebView import QWebView
+
+        self.done, self.progress, self.total = done, progress, total
+        self.seen: dict[int, Any] = {}
+        self.still = 0
+        self.rewound = False
+        self.deadline = time.monotonic() + 20 + total * 0.3  # unos 30 s por cada 100, como mucho
+        self.view = QWebView()
+        self.view.resize(1400, 2400)  # con tamaño aunque no se vea: la lista pinta lo que cabe
+        if sys.platform == "darwin":
+            self.view.setHttpUserAgentString(_SAFARI)
+        self.view.setUrl(QUrl(url))
+        QTimer.singleShot(1000, self._tick)
+
+    def _tick(self) -> None:
+        self.view.runJavaScript(PAGE_STEP_JS, self._got)
+
+    def _got(self, raw: Any) -> None:
+        before = len(self.seen)
+        self.seen.update(page_rows(raw))
+        if len(self.seen) != before and self.progress:
+            self.progress(len(self.seen))
+        # Sin filas nuevas un buen rato: ha llegado al final (o la web no carga).
+        self.still = self.still + 1 if self.seen and len(self.seen) == before else 0
+        if self.still >= 20 and len(self.seen) < self.total and not self.rewound:
+            # se ha saltado alguna: otra pasada desde arriba recoge las que falten
+            self.rewound, self.still = True, 0
+            self.view.runJavaScript(PAGE_TOP_JS, lambda _r: QTimer.singleShot(500, self._tick))
+        elif len(self.seen) >= self.total or self.still >= 20 or time.monotonic() > self.deadline:
+            self._finish()
+        else:
+            QTimer.singleShot(350, self._tick)
+
+    def _finish(self) -> None:
+        tracks = [self.seen[k] for k in sorted(self.seen)]
+        self.view.close()
+        self.view.deleteLater()
+        _LIVE.discard(self)
+        self.done(tracks)
+
+
+def complete(col: Collection, done: Callable[[Collection], None],
+             progress: Callable[[int], None] | None = None) -> None:
+    """Pone en `col` todas sus canciones si se quedó corta, y luego llama a `done(col)`.
+
+    Si la web no deja leerlas, `col` se queda como estaba y `note` dice cuántas faltan."""
+    if not is_cut(col) or not _READY:
+        done(col)
+        return
+
+    def got(tracks: list) -> None:
+        if len(tracks) > len(col.tracks):
+            log.info("«%s»: %d de %d canciones desde la web", col.name, len(tracks), col.total)
+            col.tracks = tracks
+        if len(col.tracks) >= col.total:
+            col.total, col.note = 0, ""
+        else:
+            col.note = f"Solo se han podido leer {len(col.tracks)} de {col.total} canciones"
+        done(col)
+
+    _LIVE.add(_Reader(col.url or "", col.total, got, progress))
+
+
+def complete_all(cols: list[Collection], done: Callable[[], None],
+                 progress: Callable[[Collection, int], None] | None = None) -> None:
+    """Como `complete`, de una en una, para varias playlists."""
+    todo = [c for c in cols if is_cut(c)]
+
+    def step(_col: Collection | None = None) -> None:
+        if not todo:
+            done()
+            return
+        col = todo.pop(0)
+        complete(col, step, (lambda n, c=col: progress(c, n)) if progress else None)
+
+    step()

@@ -236,6 +236,75 @@ def fetch(ref: str, client_id: str = "", secret: str = "") -> Collection:
     return col
 
 
+# La web de Spotify enseña todas las canciones aunque no haya sesión, pero las va pidiendo mientras
+# se baja por la lista. Quien tenga un navegador (la app de escritorio, Android) la abre sin
+# enseñarla y repite este script: lee las filas que hay pintadas y baja un poco más.
+PAGE_STEP_JS = """(() => {
+    const rows = {};
+    let loading = 0;
+    for (const r of document.querySelectorAll('[data-testid="tracklist-row"]')) {
+        const i = +(r.parentElement.getAttribute('aria-rowindex') || 0);
+        const link = r.querySelector('a[href*="/track/"]');
+        if (!i || !link) { loading++; continue; }
+        const cells = [...r.querySelectorAll('[role="gridcell"]')].map(c => c.innerText.trim());
+        rows[i] = {
+            title: link.innerText.trim(),
+            id: link.getAttribute('href').split('/track/')[1].split(/[?#\\/]/)[0],
+            artists: [...r.querySelectorAll('a[href*="/artist/"]')].map(a => a.innerText.trim()),
+            album: (r.querySelector('a[href*="/album/"]') || {}).innerText || '',
+            time: cells.reverse().find(t => /^\\d+:\\d\\d(:\\d\\d)?$/.test(t)) || '',
+            img: (r.querySelector('img') || {}).src || '',
+        };
+    }
+    let s = document.querySelector('[data-testid="tracklist-row"]');
+    while (s && !(s.scrollHeight > s.clientHeight + 10 && /auto|scroll/.test(getComputedStyle(s).overflowY))) s = s.parentElement;
+    // Con filas aún a medio cargar no se baja: se las saltaría.
+    if (!loading) (s || document.scrollingElement).scrollTop += (s || document.documentElement).clientHeight * 0.6;
+    return JSON.stringify(rows);
+})()"""
+PAGE_TOP_JS = """(() => { let s = document.querySelector('[data-testid="tracklist-row"]');
+    while (s && !(s.scrollHeight > s.clientHeight + 10)) s = s.parentElement;
+    (s || document.scrollingElement).scrollTop = 0; return ''; })()"""  # para una segunda pasada
+
+
+def page_rows(raw: Any) -> dict[int, Track]:
+    """Lo que devuelve `PAGE_STEP_JS` → canciones por su posición en la lista."""
+    try:
+        rows = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        return {}
+    out: dict[int, Track] = {}
+    for k, r in (rows or {}).items() if isinstance(rows, dict) else ():
+        if not isinstance(r, dict) or not str(k).isdigit():
+            continue
+        sid, title = str(r.get("id") or ""), str(r.get("title") or "").strip()
+        if not title or not re.fullmatch(r"[A-Za-z0-9]{10,}", sid):
+            continue
+        img = str(r.get("img") or "")
+        out[int(k)] = Track(
+            title=title,
+            artist=", ".join(a for a in r.get("artists") or [] if isinstance(a, str) and a.strip()),
+            album=str(r.get("album") or ""),
+            duration=_clock(str(r.get("time") or "")),
+            source=SPOTIFY,
+            spotify_uri=f"spotify:track:{sid}",
+            # la miniatura de 64 px; el mismo id con este prefijo es la de 640
+            thumb=img.replace("ab67616d00004851", "ab67616d0000b273") if img.startswith("https://") else None,
+        )
+    return out
+
+
+def _clock(text: str) -> float | None:
+    """'3:41' o '1:02:03' → segundos."""
+    parts = text.split(":")
+    if len(parts) not in (2, 3) or not all(p.isdigit() for p in parts):
+        return None
+    secs = 0
+    for p in parts:
+        secs = secs * 60 + int(p)
+    return float(secs)
+
+
 def playlist_total(sid: str) -> int | None:
     """Cuántas canciones tiene de verdad una playlist (el embed se queda en 100). None si no se sabe.
 

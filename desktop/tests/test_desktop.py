@@ -475,7 +475,7 @@ class Window(unittest.TestCase):
         url, remote = p.source_url, {"tracks": songs}
         new = Track(title="Nueva", artist="Z", spotify_uri="spotify:track:nueva")
 
-        def read(ref, have, _cid, _sec, covers):
+        def read(ref, have, _cid, _sec, covers, allow_cut=False):
             self.assertEqual((ref, have), ("playlist:sync", len(pl.playlists.get(p.id).sync.ids)))
             if remote["tracks"] is None:
                 raise NotFound("no está")

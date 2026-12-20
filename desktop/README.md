@@ -128,9 +128,9 @@ cambiar después con el botón *Sincronizar* de la playlist.
 
 BeatShell mira si han cambiado al abrirse, al conectarse a una red, al volver a la app y cada media hora
 mientras está abierto. Lo que añadas tú a la playlist se queda (con una nube
-tachada, que indica que está solo en BeatShell), igual que tus descargas. De las playlists de más de 100
-canciones, Spotify solo enseña las 100 primeras: se copian y se sincronizan esas. Una que ya tengas con más no se
-recorta.
+tachada, que indica que está solo en BeatShell), igual que tus descargas. Las playlists de más de 100 canciones
+se copian y se sincronizan enteras: Spotify solo da las 100 primeras, así que BeatShell lee el resto de la web de
+Spotify con el visor web del sistema, sin enseñarlo (unos segundos más). En Linux se quedan en las 100 primeras.
 
 ## Atajos
 
