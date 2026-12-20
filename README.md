@@ -158,7 +158,9 @@ Los botones del reproductor (◀◀ ▶ ▶▶, aleatorio, repetir, volumen) tam
 
 Sin configurar nada, Spotify solo deja leer las primeras 100 canciones de una playlist. Para importar
 playlists completas, crea una app gratuita en <https://developer.spotify.com/dashboard>, copia su
-*Client ID* y *Client Secret* en `config.json` y listo.
+*Client ID* y *Client Secret* en `config.json` y listo. Desde 2026 Spotify pide una cuenta Premium para
+crear la app, y sus playlists editoriales («Éxitos España»…) no se leen por la API: esas siguen
+llegando con 100 como máximo. Si la API falla, BeatShell avisa de por qué la lista viene cortada.
 
 ### Importar un perfil de Spotify
 

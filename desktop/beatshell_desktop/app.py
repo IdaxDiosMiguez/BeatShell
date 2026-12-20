@@ -980,6 +980,8 @@ class MainWindow(QMainWindow):
                     self.player.enqueue([col.tracks[0]])
                     return
                 self._show_results(col, False, seq)
+                if col.note:
+                    self.toast.show_message(col.note, True)
                 if kind == "spotify" and col.kind == "playlist":
                     from BeatShell.sources import spotify
 

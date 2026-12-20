@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.idaxdiosmiguez.beatshell.core.BeatShellError
 import io.github.idaxdiosmiguez.beatshell.core.Library
 import io.github.idaxdiosmiguez.beatshell.core.Py
+import io.github.idaxdiosmiguez.beatshell.core.SpotifyPage
 import io.github.idaxdiosmiguez.beatshell.core.Track
 import io.github.idaxdiosmiguez.beatshell.download.DownloadState
 import io.github.idaxdiosmiguez.beatshell.download.Downloads
@@ -51,6 +52,17 @@ class NetworkTest : AppOnScreen() {
         assertEquals("album", col.kind)
         assertEquals(18, col.tracks.size)
         assertNotNull(col.thumb)
+    }
+
+    @Test fun playlist_de_spotify_de_mas_de_100_canciones_entera() = runBlocking {
+        val cut = Py.resolve("https://open.spotify.com/playlist/37i9dQZF1DX4UtSsGT1Sbe")  // All Out 80s: 150
+        assertEquals(100, cut.tracks.size)
+        assertTrue(cut.total > 100)
+        val col = SpotifyPage.complete(appContext, cut)
+        assertEquals(cut.total, col.tracks.size)
+        assertEquals(cut.tracks.map { it.spotifyUri }, col.tracks.take(100).map { it.spotifyUri })
+        assertEquals(col.tracks.size, col.tracks.map { it.spotifyUri }.toSet().size)
+        assertTrue(col.tracks.all { it.artist.isNotBlank() && it.duration != null })
     }
 
     @Test fun importar_playlist_de_spotify_dos_veces_no_la_duplica() = runBlocking {

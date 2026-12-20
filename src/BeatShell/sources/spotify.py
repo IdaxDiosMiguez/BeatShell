@@ -3,7 +3,8 @@
 Sin configuración usa la página pública de "embed" (no necesita cuenta ni API key).
 Spotify solo expone ahí las primeras ~100 canciones; para playlists más grandes se
 pueden poner `spotify_client_id` y `spotify_client_secret` en la configuración y
-se usará la Web API oficial con paginación.
+se usará la Web API oficial con paginación. Si la API falla se vuelve al embed, y
+`Collection.note` dice por qué la lista puede venir cortada.
 """
 
 from __future__ import annotations
@@ -191,11 +192,15 @@ def _from_api(kind: str, sid: str, client_id: str, secret: str) -> Collection:
                           thumb=imgs[0]["url"] if imgs else None,
                           url=f"https://open.spotify.com/album/{sid}")
     pl = _api(f"playlists/{sid}?fields=name,owner(display_name),images", tok)
-    fields = urllib.parse.quote("items(track(name,uri,duration_ms,track_number,artists(name),album(name,images))),next")
-    page = _api(f"playlists/{sid}/tracks?limit=100&fields={fields}", tok)
+    # Desde 2026 la lista está en /items y cada fila trae la canción en `item` (`track` queda
+    # como alias antiguo). Las playlists editoriales de Spotify dan 404: las lee el embed.
+    song = "name,uri,duration_ms,track_number,artists(name),album(name,images)"
+    fields = urllib.parse.quote(f"items(item({song}),track({song})),next")
+    page = _api(f"playlists/{sid}/items?limit=50&fields={fields}", tok)
     tracks = []
     while True:
-        tracks += [x for it in page.get("items") or [] if (x := _api_track(it.get("track")))]
+        tracks += [x for it in page.get("items") or []
+                   if (x := _api_track(it.get("item") or it.get("track")))]
         if not page.get("next"):
             break
         page = _api(page["next"], tok)
@@ -209,12 +214,44 @@ def _from_api(kind: str, sid: str, client_id: str, secret: str) -> Collection:
 def fetch(ref: str, client_id: str = "", secret: str = "") -> Collection:
     """`ref` es 'playlist:ID', 'album:ID' o 'track:ID'."""
     kind, sid = ref.split(":", 1)
+    failed = ""
     if client_id and secret:
         try:
             return _from_api(kind, sid, client_id, secret)
+        except SpotifyError as exc:  # p. ej. playlists editoriales bloqueadas en la API → el embed
+            failed = str(exc)
+    col = _from_embed(kind, sid)
+    if kind == "playlist" and len(col.tracks) >= EMBED_LIMIT:
+        try:
+            total = playlist_total(sid)
         except SpotifyError:
-            pass  # p. ej. playlists editoriales bloqueadas en la API → probamos el embed
-    return _from_embed(kind, sid)
+            total = None
+        if total is not None and total <= len(col.tracks):
+            return col  # tiene justo 100: está entera
+        col.total = total or 0
+        of = f" de {total}" if total else ""
+        col.note = (f"La API de Spotify no la ha dejado leer ({failed}): solo están las "
+                    f"primeras {EMBED_LIMIT}{of} canciones" if failed else
+                    f"Sin credenciales de API, Spotify solo da las primeras {EMBED_LIMIT}{of} canciones")
+    return col
+
+
+def playlist_total(sid: str) -> int | None:
+    """Cuántas canciones tiene de verdad una playlist (el embed se queda en 100). None si no se sabe.
+
+    Lo dice la página pública para móvil, que trae las primeras canciones y el total."""
+    html = _get(f"https://open.spotify.com/playlist/{sid}",
+                headers={"User-Agent": _MOBILE_UA}).decode("utf-8", "replace")
+    m = re.search(r'<script id="initialState"[^>]*>(.*?)</script>', html, re.S)
+    if not m:
+        return None
+    try:
+        raw = m.group(1).strip()
+        state = json.loads(raw if raw.startswith("{") else base64.b64decode(raw))
+        n = state["entities"]["items"][f"spotify:playlist:{sid}"]["content"]["totalCount"]
+    except (KeyError, ValueError, TypeError):
+        return None
+    return n if isinstance(n, int) and n >= 0 else None
 
 
 _SHORT_RE = re.compile(r"https?://spotify(?:\.app)?\.link/[^\s\"'»)]+")
@@ -237,16 +274,18 @@ def full_link(text: str) -> str:
     return full.group(0)
 
 
-def current(ref: str, have: int = 0, client_id: str = "", secret: str = "", covers: bool = False) -> Collection:
+def current(ref: str, have: int = 0, client_id: str = "", secret: str = "", covers: bool = False,
+            allow_cut: bool = False) -> Collection:
     """Cómo está ahora una playlist, para mantener igual la copia. `have`: canciones que tenía la última vez.
 
     Nunca devuelve una lista que no se pueda comparar: ni vacía por un fallo, ni cortada por el
-    límite de la página pública (parecería que se han borrado las demás)."""
+    límite de la página pública (parecería que se han borrado las demás). Con `allow_cut` sí la
+    devuelve cortada, para quien sabe completarla (Android, con la web de Spotify)."""
     col = fetch(ref, client_id, secret)
     if not col.tracks and have > 1:
         raise SpotifyError("Spotify ha devuelto la playlist vacía")
-    if len(col.tracks) == EMBED_LIMIT < have:
-        raise SpotifyError(f"Sin credenciales de API, Spotify solo deja leer {EMBED_LIMIT} canciones")
+    if not allow_cut and len(col.tracks) == EMBED_LIMIT < have:
+        raise SpotifyError(col.note or f"Spotify solo ha dejado leer {EMBED_LIMIT} canciones")
     if covers:
         fill_covers(col.tracks)
     return col

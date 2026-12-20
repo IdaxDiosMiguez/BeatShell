@@ -144,6 +144,8 @@ data class Collection(
     val owner: String = "",
     val thumb: String? = null,
     val url: String? = null,
+    /** Canciones que tiene de verdad, si son más de las leídas (Spotify da 100 sin credenciales). 0 si está entera. */
+    val total: Int = 0,
 ) {
     companion object {
         fun fromJson(s: String): Collection {
@@ -156,6 +158,7 @@ data class Collection(
                 owner = o.optStringOrNull("owner") ?: "",
                 thumb = o.optStringOrNull("thumb"),
                 url = o.optStringOrNull("url"),
+                total = o.optInt("total"),
             )
         }
     }
