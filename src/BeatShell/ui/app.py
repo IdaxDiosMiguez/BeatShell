@@ -1030,10 +1030,8 @@ class BeatShellApp(LibraryMixin, App):
             hint = (f"Enter reproducir desde aquí · A todo a la cola · "
                     f"G guardar {'el álbum' if col.kind == 'album' else 'la playlist'} "
                     "en tu biblioteca · D descargar todo en MP3")
-            if (col.source == "spotify" and n >= spotify.EMBED_LIMIT
-                    and not self.cfg.spotify_client_id):
-                self.notify("Spotify solo muestra las primeras 100 canciones sin credenciales de API. "
-                            "Mira el README para importar playlists completas.",
+            if col.note:
+                self.notify(f"{col.note}. Mira el README para importar playlists completas.",
                             severity="warning", timeout=10)
         self.query_one("#search-header", Label).update(header)
         self.query_one("#search-hint", Label).update(hint)

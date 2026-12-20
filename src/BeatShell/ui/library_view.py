@@ -520,8 +520,8 @@ class LibraryMixin:
             msg = f"«{col.name}»: {len(col.tracks)} canciones"
             if updated:
                 msg += " (ya la tenías: actualizada)"
-            if len(col.tracks) >= spotify.EMBED_LIMIT and not self.cfg.spotify_client_id:
-                msg += ". Sin credenciales de API Spotify solo da las primeras 100"
+            if col.note:
+                msg += f". {col.note}"
         else:
             n = len(res.collections)
             msg = f"{n} playlist{'s' if n != 1 else ''} de «{prof.name}» en la carpeta «{item.name}»"

@@ -134,11 +134,20 @@ class SpotifySync(
                 val app = context.applicationContext
                 val net = app.getSystemService(ConnectivityManager::class.java)
                 val library = Library.get(app)
-                SpotifySync(library, allowed = {
+                SpotifySync(library, read = { ref, have, covers -> readFull(app, ref, have, covers) }, allowed = {
                     val caps = runCatching { net.getNetworkCapabilities(net.activeNetwork) }.getOrNull()
                     caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && (library.syncOnMobile || isWifi(caps))
                 }).also { instance = it }
             }
+        }
+
+        /** Como está en Spotify; si pasa de 100 canciones, completa con su web. Nunca una lista cortada que comparar. */
+        private suspend fun readFull(context: Context, ref: String, have: Int, covers: Boolean): Collection? {
+            val col = Py.spotifyPlaylist(ref, have, covers)?.let { SpotifyPage.complete(context, it) } ?: return null
+            if (col.total > col.tracks.size && have > col.tracks.size) {
+                throw BeatShellError("Solo se han podido leer ${col.tracks.size} de ${col.total} canciones")
+            }
+            return col
         }
 
         internal fun isWifi(caps: NetworkCapabilities) = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||

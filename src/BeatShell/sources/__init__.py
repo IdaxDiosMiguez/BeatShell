@@ -20,6 +20,8 @@ class Collection:
     owner: str = ""
     thumb: str | None = None
     url: str | None = None
+    note: str = ""  # aviso para quien la lee, p. ej. que vino cortada
+    total: int = 0  # canciones que tiene de verdad, si se sabe y son más de las leídas
 
 
 _SPOTIFY_RE = re.compile(

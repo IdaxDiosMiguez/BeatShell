@@ -625,6 +625,8 @@ class MainWindow(QMainWindow):
                     self.player.enqueue([col.tracks[0]])
                 else:
                     self._show_results(col, False, seq)
+                    if col.note:
+                        self.toast.show_message(col.note, True)
 
             workers.run(run_col, done=got, fail=lambda e: self._search_failed(str(e), seq))
             return True

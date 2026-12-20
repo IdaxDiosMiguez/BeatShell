@@ -216,6 +216,7 @@ def _collection(col: Any) -> dict:
         "owner": col.owner,
         "thumb": col.thumb,
         "url": col.url,
+        "total": getattr(col, "total", 0),  # más que las leídas: la app completa el resto con la web
         "tracks": [_track(t) for t in col.tracks],
     }
 
@@ -354,7 +355,7 @@ def spotify_playlist(ref: str, have: int = 0, covers: bool = False) -> str:
     from BeatShell.sources import spotify
 
     try:
-        return json.dumps(_collection(spotify.current(ref, have, covers=covers)))
+        return json.dumps(_collection(spotify.current(ref, have, covers=covers, allow_cut=True)))
     except spotify.NotFound:
         return "null"
 

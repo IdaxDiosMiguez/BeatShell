@@ -1,5 +1,6 @@
 """Playlists sincronizadas con Spotify. Los casos de `sync.json` los pasa también la versión de Kotlin."""
 
+import base64
 import json
 import os
 import tempfile
@@ -65,6 +66,53 @@ class Logic(unittest.TestCase):
             with self.assertRaises(spotify.SpotifyError):
                 read(n, have)
         self.assertEqual(len(read(100, 100).tracks), 100)
+
+    def test_api_reads_every_page_of_items(self):
+        def row(i, key="item"):
+            return {key: {"name": f"T{i}", "uri": f"spotify:track:{i}", "duration_ms": 1000,
+                          "artists": [{"name": "A"}], "album": {"name": "X", "images": []}}}
+        pages = {"/items?": {"items": [row(i) for i in range(50)], "next": "https://api/next"},
+                 "api/next": {"items": [row(50, "track"), {"item": None}], "next": None}}
+        asked = []
+
+        def api(path, tok):
+            asked.append(path)
+            return next((v for k, v in pages.items() if k in path), {"name": "Larga"})
+        with mock.patch.object(spotify, "_token", return_value="t"), mock.patch.object(spotify, "_api", api):
+            got = spotify.fetch("playlist:a", "id", "secret")
+        self.assertEqual([t.title for t in got.tracks], [f"T{i}" for i in range(51)])
+        self.assertTrue(any("playlists/a/items?" in p for p in asked))
+        self.assertEqual(got.note, "")
+
+    def test_says_why_a_list_is_cut(self):
+        embed = Collection("x", [song(i) for i in range(100)])
+        with mock.patch.object(spotify, "_from_embed", return_value=embed), \
+                mock.patch.object(spotify, "playlist_total", return_value=150), \
+                mock.patch.object(spotify, "_from_api", side_effect=spotify.SpotifyError("error 403")):
+            got = spotify.fetch("playlist:a", "id", "secret")
+            self.assertIn("error 403", got.note)
+            self.assertEqual(got.total, 150)
+            embed.note = ""
+            self.assertIn("100 de 150", spotify.fetch("playlist:a").note)
+            with self.assertRaisesRegex(spotify.SpotifyError, "error 403"):
+                spotify.current("playlist:a", 250, "id", "secret")
+            self.assertEqual(len(spotify.current("playlist:a", 250, allow_cut=True).tracks), 100)
+
+    def test_a_list_of_exactly_100_is_whole(self):
+        embed = Collection("x", [song(i) for i in range(100)])
+        with mock.patch.object(spotify, "_from_embed", return_value=embed), \
+                mock.patch.object(spotify, "playlist_total", return_value=100):
+            got = spotify.fetch("playlist:a")
+        self.assertEqual((got.note, got.total), ("", 0))
+
+    def test_reads_the_total_from_the_mobile_page(self):
+        state = base64.b64encode(json.dumps({"entities": {"items": {"spotify:playlist:a": {
+            "content": {"totalCount": 150}}}}}).encode()).decode()
+        page = f'<script id="initialState" type="text/plain">{state}</script>'.encode()
+        with mock.patch.object(spotify, "_get", return_value=page):
+            self.assertEqual(spotify.playlist_total("a"), 150)
+        with mock.patch.object(spotify, "_get", return_value=b"<html></html>"):
+            self.assertIsNone(spotify.playlist_total("a"))
 
 
 class Store(unittest.TestCase):

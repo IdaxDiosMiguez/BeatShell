@@ -24,6 +24,7 @@ import io.github.idaxdiosmiguez.beatshell.core.Py
 import io.github.idaxdiosmiguez.beatshell.core.PyProgress
 import io.github.idaxdiosmiguez.beatshell.core.SharedPlaylist
 import io.github.idaxdiosmiguez.beatshell.core.SpotifyImport
+import io.github.idaxdiosmiguez.beatshell.core.SpotifyPage
 import io.github.idaxdiosmiguez.beatshell.core.SpotifySync
 import io.github.idaxdiosmiguez.beatshell.core.SpotifyUserPage
 import io.github.idaxdiosmiguez.beatshell.core.SyncMode
@@ -252,7 +253,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _search.value = SearchUi(loading = true, loadingText = label, results = _search.value.results)
         searchJob = viewModelScope.launch {
             try {
-                val col = if (isLink) Py.resolve(t) else Py.search(t)
+                var col = if (isLink) Py.resolve(t) else Py.search(t)
+                if (SpotifyPage.isCut(col)) {
+                    _search.value = SearchUi(loading = true, loadingText = "Leyendo las ${col.total} canciones…", results = _search.value.results)
+                    col = SpotifyPage.complete(getApplication(), col) { n -> _search.value = _search.value.copy(loadingText = "Leyendo canciones… $n/${col.total}") }
+                }
                 _search.value = SearchUi(results = col)
                 if (col.tracks.isEmpty()) {
                     _search.value = SearchUi(results = col, error = "Sin resultados")
@@ -309,7 +314,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (isSpotifyProfile(link)) { openProfile(link); return }
         runImport("Leyendo Spotify…", { Py.importSpotify(link, it) }) { res, updated ->
             val col = res.collections.first()
-            "«${col.name}» ${if (updated > 0) "actualizada" else "importada"}: ${col.tracks.size} canciones"
+            "«${col.name}» ${if (updated > 0) "actualizada" else "importada"}: ${col.tracks.size} canciones" +
+                if (col.total > col.tracks.size) " de ${col.total} (Spotify no ha dejado leer el resto)" else ""
         }
     }
 
@@ -335,7 +341,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         imported.tryEmit("")  // a la biblioteca, donde se ve el progreso
         viewModelScope.launch {
             try {
-                val res = read { _, name -> _importing.value = "Importando $name" }
+                val first = read { _, name -> _importing.value = "Importando $name" }
+                // Las de más de 100 canciones se completan con la web de Spotify.
+                val res = first.copy(collections = first.collections.map { col ->
+                    if (!SpotifyPage.isCut(col)) col
+                    else SpotifyPage.complete(getApplication(), col) { n -> _importing.value = "Leyendo «${col.name}»: $n/${col.total}" }
+                })
                 val (_, updated) = library.importCollections(res.collections, library.syncMode.takeIf { it != SyncMode.OFF })
                 toast(done(res, updated))
                 // Una sola playlist se abre directamente; varias se ven en la biblioteca ("").
