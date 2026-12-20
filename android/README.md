@@ -54,6 +54,8 @@ Requisitos: Android 7.0 o superior en un teléfono de 64 bits (prácticamente to
   Con el enlace de una playlist o un álbum se guarda en la biblioteca; con el de un **perfil** también se
   eligen sus playlists (las 10 primeras: Spotify no enseña más sin cuenta). Se ven como en Spotify: portada,
   nombre y autor, y la portada del álbum en cada canción. Importar otra vez actualiza en vez de duplicar.
+  Las playlists de más de 100 canciones se copian enteras: BeatShell lee el resto de la web de Spotify, sin
+  enseñarla, y tarda unos segundos más.
   Desde Android 12, los enlaces que tocas en el navegador o en otras apps se abren en su app
   oficial o en el navegador; para que BeatShell aparezca en «Abrir con», actívalo en *Ajustes del
   sistema → Apps → BeatShell → Abrir de forma predeterminada → Añadir enlace*. Compartir funciona siempre.
@@ -62,7 +64,7 @@ Requisitos: Android 7.0 o superior en un teléfono de 64 bits (prácticamente to
   (con *Ajustes → Sincronizar también con datos móviles*, también sin wifi). Con **Avisarme**, si ha cambiado sale
   un botón *Actualizar*; con **Automática** se pone al día sola. Las canciones que hayas añadido tú se quedan, y
   las que sigan estando conservan su descarga y sus transiciones; una nube tachada indica que están solo en
-  BeatShell. Solo playlists públicas, hasta 100 canciones.
+  BeatShell. Solo playlists públicas.
 - **Transiciones personalizadas**: se encienden en *Ajustes → Transiciones personalizadas*, y entonces cada playlist
   tiene un botón *Transiciones* para decidir cómo se mezcla cada canción con la siguiente: por dónde sale una y entra
   la otra (arrastrando las ondas), cuánto dura, en qué momento manda la nueva y el estilo (suave, mezcla, graves,
