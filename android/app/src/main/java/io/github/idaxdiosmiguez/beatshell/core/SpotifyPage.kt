@@ -40,10 +40,11 @@ object SpotifyPage {
     // Lee las filas que hay pintadas (la lista solo pinta las que caben) y baja un poco más.
     private const val STEP = """(() => {
         const rows = {};
+        let loading = 0;
         for (const r of document.querySelectorAll('[data-testid="tracklist-row"]')) {
             const i = +(r.parentElement.getAttribute('aria-rowindex') || 0);
             const link = r.querySelector('a[href*="/track/"]');
-            if (!i || !link) continue;
+            if (!i || !link) { loading++; continue; }
             const cells = [...r.querySelectorAll('[role="gridcell"]')].map(c => c.innerText.trim());
             rows[i] = {
                 title: link.innerText.trim(),
@@ -56,9 +57,15 @@ object SpotifyPage {
         }
         let s = document.querySelector('[data-testid="tracklist-row"]');
         while (s && !(s.scrollHeight > s.clientHeight + 10 && /auto|scroll/.test(getComputedStyle(s).overflowY))) s = s.parentElement;
-        (s || document.scrollingElement).scrollTop += (s || document.documentElement).clientHeight * 0.8;
+        // Con filas aún a medio cargar no se baja: se las saltaría.
+        if (!loading) (s || document.scrollingElement).scrollTop += (s || document.documentElement).clientHeight * 0.6;
         return JSON.stringify(rows);
     })()"""
+
+    // Para una segunda pasada desde arriba, si se ha saltado alguna.
+    private const val TOP = """(() => { let s = document.querySelector('[data-testid="tracklist-row"]');
+        while (s && !(s.scrollHeight > s.clientHeight + 10)) s = s.parentElement;
+        (s || document.scrollingElement).scrollTop = 0; return ''; })()"""
 
     /** Todas las canciones de la página de una playlist, en su orden. Null si no se ha podido leer. */
     @SuppressLint("SetJavaScriptEnabled")
@@ -78,8 +85,9 @@ object SpotifyPage {
             web.loadUrl(url)
             val seen = sortedMapOf<Int, Track>()
             var still = 0
-            // Unos 20 s por cada 100 canciones, como mucho.
-            withTimeoutOrNull(15_000L + total * 200L) {
+            var rewound = false
+            // Unos 30 s por cada 100 canciones, como mucho.
+            withTimeoutOrNull(20_000L + total * 300L) {
                 while (seen.size < total && still < 20) {
                     delay(350)
                     val before = seen.size
@@ -87,6 +95,12 @@ object SpotifyPage {
                     // Sin filas nuevas un buen rato: ha llegado al final (o la web no carga).
                     still = if (seen.size == before && seen.isNotEmpty()) still + 1 else 0
                     if (seen.size != before) onProgress(seen.size)
+                    if (still >= 20 && seen.size < total && !rewound) {
+                        rewound = true
+                        still = 0
+                        web.eval(TOP)
+                        delay(500)
+                    }
                 }
             }
             seen.values.toList().takeIf { it.isNotEmpty() }
