@@ -38,6 +38,7 @@ Un ejecutable para **macOS, Windows y Linux**, sin instalar Python.
 - **Atajos de teclado a tu gusto**, en Ajustes.
 - **Paletas**: Game Boy, Neón, Sunset, Ice, Mono y BeatShell, cada una en claro, oscuro o automático
   (y Claro, que siempre lo es). Cambian toda la ventana y el icono, en vivo, desde **Ajustes**.
+  En macOS el icono se queda también con la app cerrada: en el Finder, el Launchpad y el Dock.
 - **Tres formas de gastar menos**: modo gaming, segundo plano y bajo consumo con la ventana abierta.
 - Comparte biblioteca, playlists, cola y ajustes con la versión de terminal.
 
@@ -191,6 +192,7 @@ beatshell_desktop/
   glass.py     el cristal: desenfoque, refracción, menús, hojas y avisos
   system.py    lo propio de cada sistema: barra de título y prioridad del proceso
   logo.py      el logo en pixel art y sus colores por paleta
+  mac_icon.py  en macOS, el icono con el color elegido también fuera de la app
   settings_page.py  Ajustes
   player.py    cola, motor de audio, alta calidad en marcha, sin huecos, modo DJ, descargas
   extractor.py YouTube en un proceso aparte que se apaga solo
