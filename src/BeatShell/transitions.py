@@ -163,6 +163,7 @@ class Deck:
 
 LOW_HZ = 180.0
 ECHO_FEEDBACK = 0.58
+ECHO_SECONDS = 0.375      # entre repeticiones, si no hay un ritmo claro
 
 
 def _ramp(x: float, a: float, b: float) -> float:
