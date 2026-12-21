@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sys
 import time
 from typing import Any, Callable
@@ -36,6 +37,13 @@ def prepare() -> None:
         return
     # El del sistema («native»: WebKit o WebView2), no el de WebEngine, que no se empaqueta.
     os.environ.setdefault("QT_WEBVIEW_PLUGIN", "native")
+    if sys.platform == "win32":
+        # WebView2 frena (o congela) las páginas que no se ven, y la lista deja de cargar filas.
+        os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", " ".join((
+            "--disable-features=CalculateNativeWinOcclusion",
+            "--disable-background-timer-throttling",
+            "--disable-backgrounding-occluded-windows",
+            "--disable-renderer-backgrounding")))
     try:
         from PySide6.QtWebView import QtWebView
 
@@ -71,6 +79,17 @@ class _Reader(QObject):
         self.view.resize(1400, 2400)  # con tamaño aunque no se vea: la lista pinta lo que cabe
         if sys.platform == "darwin":
             self.view.setHttpUserAgentString(_SAFARI)
+        if sys.platform == "win32":
+            # WebView2 no pinta en una ventana que no está abierta: se abre, pero sin que se vea
+            # (transparente, fuera de la pantalla, sin botón en la barra de tareas ni foco).
+            from PySide6.QtCore import Qt
+
+            self.view.setFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
+                               | Qt.WindowType.WindowDoesNotAcceptFocus
+                               | Qt.WindowType.WindowTransparentForInput)
+            self.view.setOpacity(0.0)
+            self.view.setPosition(-30000, -30000)
+            self.view.show()
         self.view.setUrl(QUrl(url))
         QTimer.singleShot(1000, self._tick)
 
@@ -84,6 +103,9 @@ class _Reader(QObject):
         TRACE["ticks"] = TRACE.get("ticks", 0) + 1
         if raw and not rows:  # devuelve algo, pero no filas: se apunta qué para verlo
             TRACE.setdefault("odd", f"{type(raw).__name__}: {str(raw)[:160]}")
+        meta = re.search(r'_scroll\W+([\d/]+)\W+_loading\W+(\d+)', str(raw))
+        if meta:
+            TRACE["scroll"], TRACE["loading"] = meta.group(1), int(meta.group(2))
         if len(self.seen) != before and self.progress:
             self.progress(len(self.seen))
         # Sin filas nuevas un buen rato: ha llegado al final (o la web no carga).

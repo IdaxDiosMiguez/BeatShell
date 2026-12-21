@@ -47,13 +47,25 @@ En la página de *Releases* del repositorio:
 
 | Sistema | Archivo | Cómo abrirlo |
 |---|---|---|
-| macOS | `BeatShell-…-macos-arm64.dmg` (Apple Silicon) / `-x64.dmg` (Intel) | Arrastra BeatShell a Aplicaciones. La primera vez: clic derecho → **Abrir**. |
+| macOS | `BeatShell-…-macos-arm64.dmg` (Apple Silicon) / `-x64.dmg` (Intel) | Arrastra BeatShell a Aplicaciones. La primera vez, ver abajo. |
 | Windows | `BeatShell-…-windows-x64.zip` | Descomprime y abre `BeatShell.exe`. Si sale SmartScreen: **Más información → Ejecutar de todas formas**. |
 | Linux | `BeatShell-…-linux-x64.tar.gz` | `tar xzf …` y ejecuta `BeatShell/BeatShell`. Necesita `libportaudio2`. |
 
 ffmpeg y Deno ya van dentro: no hace falta instalar nada más.
 
 > La app todavía no está firmada, por eso macOS y Windows avisan la primera vez.
+
+**macOS: «Apple no ha podido verificar que BeatShell no contenga software malicioso».** Sale porque la
+app no está notarizada por Apple, no porque le pase nada. Desde macOS 15 ya no basta con clic derecho →
+Abrir. Para abrirla:
+
+1. Intenta abrir BeatShell una vez y pulsa **Aceptar** en el aviso.
+2. Ve a **Ajustes del Sistema → Privacidad y seguridad** y baja hasta «Seguridad».
+3. Junto a «Se ha bloqueado el uso de BeatShell», pulsa **Abrir igualmente** y confirma con tu contraseña
+   o Touch ID.
+
+Solo hace falta la primera vez (y otra vez con cada versión nueva). Desde el Terminal hace lo mismo
+`xattr -dr com.apple.quarantine /Applications/BeatShell.app`.
 
 ## Jugar o trabajar con música
 

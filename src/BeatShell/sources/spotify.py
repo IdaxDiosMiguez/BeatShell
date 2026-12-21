@@ -259,7 +259,12 @@ PAGE_STEP_JS = """(() => {
     let s = document.querySelector('[data-testid="tracklist-row"]');
     while (s && !(s.scrollHeight > s.clientHeight + 10 && /auto|scroll/.test(getComputedStyle(s).overflowY))) s = s.parentElement;
     // Con filas aún a medio cargar no se baja: se las saltaría.
-    if (!loading) (s || document.scrollingElement).scrollTop += (s || document.documentElement).clientHeight * 0.6;
+    // Si llevan rato a medio cargar (pasa con una página que no se ve) se baja igual.
+    window.__bsWait = loading ? (window.__bsWait || 0) + 1 : 0;
+    const el = s || document.scrollingElement;
+    if (!loading || window.__bsWait > 6) el.scrollTop += (s || document.documentElement).clientHeight * 0.6;
+    rows._scroll = Math.round(el.scrollTop) + '/' + Math.round(el.scrollHeight);
+    rows._loading = loading;
     return JSON.stringify(rows);
 })()"""
 PAGE_TOP_JS = """(() => { let s = document.querySelector('[data-testid="tracklist-row"]');
