@@ -23,6 +23,8 @@ class MacIcon(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
         self.addCleanup(self.tmp.cleanup)
+        self.custom = False  # «Icon\r» no se puede crear en Windows: se simula
+        mock.patch.object(mac_icon, "has_custom", lambda _app: self.custom).start()
         self.run_ = mock.patch.object(mac_icon.subprocess, "Popen").start()
         mock.patch.object(mac_icon.logo, "pixmap", return_value=_Pixmap()).start()
         mock.patch.object(mac_icon, "CACHE_DIR", Path(self.tmp.name) / "cache").start()
@@ -38,15 +40,15 @@ class MacIcon(unittest.TestCase):
     def test_default_colour_removes_it_only_if_there_is_one(self):
         mac_icon.apply(mac_icon.DEFAULT_PALETTE)
         self.run_.assert_not_called()
-        (self.app / "Icon\r").touch()
+        self.custom = True
         mac_icon.apply(mac_icon.DEFAULT_PALETTE)
         self.assertEqual(self.png(), "")
 
     def test_on_start_only_if_missing(self):
-        (self.app / "Icon\r").touch()
+        self.custom = True
         mac_icon.apply("neon", changed=False)
         self.run_.assert_not_called()
-        (self.app / "Icon\r").unlink()  # un .app nuevo, de una actualización
+        self.custom = False  # un .app nuevo, de una actualización
         mac_icon.apply("neon", changed=False)
         self.run_.assert_called_once()
 
