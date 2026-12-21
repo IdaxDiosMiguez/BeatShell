@@ -19,6 +19,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -88,8 +89,15 @@ def package() -> Path:
         stage.mkdir()
         run(["ditto", str(DIST / "BeatShell.app"), str(stage / "BeatShell.app")])
         (stage / "Applications").symlink_to("/Applications")
-        run(["hdiutil", "create", "-volname", "BeatShell", "-srcfolder", str(stage),
-             "-ov", "-format", "UDZO", str(out)])
+        for attempt in range(5):
+            try:
+                run(["hdiutil", "create", "-volname", "BeatShell", "-srcfolder", str(stage),
+                     "-ov", "-format", "UDZO", str(out)])
+                break
+            except subprocess.CalledProcessError:  # «Resource busy»: macOS aún está mirando los archivos
+                if attempt == 4:
+                    raise
+                time.sleep(5)
         shutil.rmtree(stage, ignore_errors=True)
         return out
     if sys.platform == "win32":

@@ -12,7 +12,9 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from .config import DATA_DIR, read_json, write_json_atomic
-from .models import LOCAL, Track
+from .models import LOCAL, Track, youtube_id
+from .sync import Change, Sync, compare, merge, playlist_ref
+from .transitions import Shared, Transition, find, read_all, song_id
 
 AUDIO_EXTS = {
     ".mp3", ".flac", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".wma",
@@ -247,6 +249,7 @@ class Library:
 
 # ------------------------------------------------------------------ colección
 PLAYLIST, ALBUM, ARTIST, FOLDER = "playlist", "album", "artist", "folder"
+LIKED_NAME, LIKED_URL = "Me gusta", "beatshell:liked"  # la playlist de los corazones se reconoce por su dirección
 KIND_ICON = {PLAYLIST: "☰", ALBUM: "◉", ARTIST: "★", FOLDER: "◫"}
 KIND_LABEL = {PLAYLIST: "Playlist", ALBUM: "Álbum", ARTIST: "Artista", FOLDER: "Carpeta"}
 _KIND_ORDER = {FOLDER: 0, PLAYLIST: 1, ALBUM: 2, ARTIST: 3}
@@ -265,6 +268,32 @@ class Playlist:
     parent: str | None = None  # id de la carpeta que lo contiene
     artist: str = ""  # para álbumes
     thumb: str | None = None
+    custom_thumb: str | None = None  # foto elegida por ti (archivo); manda sobre `thumb`
+    transitions: list[Transition] = field(default_factory=list)  # entre pares de canciones
+    sync: Sync | None = None  # si se mantiene igual que la de Spotify
+
+    @property
+    def image(self) -> str | None:
+        """La portada que se enseña: tu foto si existe en este equipo; si no, la original."""
+        c = self.custom_thumb
+        if c:
+            path = c[7:] if c.startswith("file://") else c
+            if os.path.exists(path):
+                return path
+        return self.thumb
+
+    @property
+    def syncable(self) -> bool:
+        return self.kind == PLAYLIST and playlist_ref(self.source_url) is not None
+
+    @property
+    def liked(self) -> bool:
+        """La de los me gusta."""
+        return self.source_url == LIKED_URL
+
+    def only_here(self, t: Track) -> bool:
+        """En una sincronizada con Spotify, ¿la has añadido tú?"""
+        return self.sync is not None and song_id(t) not in self.sync.ids
 
     @property
     def duration(self) -> float:
@@ -289,18 +318,27 @@ class PlaylistStore:
                     name=p["name"], id=p["id"], created=p.get("created", time.time()),
                     source_url=p.get("source_url"), kind=p.get("kind", PLAYLIST),
                     parent=p.get("parent"), artist=p.get("artist", ""), thumb=p.get("thumb"),
+                    custom_thumb=p.get("custom_thumb"),
                     tracks=[Track.from_dict(t) for t in p.get("tracks", [])],
+                    transitions=read_all(p.get("transitions")),
+                    sync=Sync.from_dict(p.get("sync")),
                 ))
             except (KeyError, TypeError):
                 continue
         self._lock = threading.Lock()
+        self._version = 0
+        self._liked_keys: tuple[int, set[str]] = (-1, set())
 
     def save(self) -> None:
+        self._version += 1
         with self._lock:
             write_json_atomic(self.PATH, [
                 {"name": p.name, "id": p.id, "created": p.created, "source_url": p.source_url,
                  "kind": p.kind, "parent": p.parent, "artist": p.artist, "thumb": p.thumb,
-                 "tracks": [t.to_dict() for t in p.tracks]}
+                 "custom_thumb": p.custom_thumb,
+                 "tracks": [{k: v for k, v in t.to_dict().items() if k != "mix"} for t in p.tracks],
+                 **({"transitions": [t.to_dict() for t in p.transitions]} if p.transitions else {}),
+                 **({"sync": p.sync.to_dict()} if p.sync else {})}
                 for p in self.items
             ])
 
@@ -366,6 +404,63 @@ class PlaylistStore:
         self.save()
         return p
 
+    def by_url(self, url: str | None, kind: str | None = None) -> Playlist | None:
+        return next((p for p in self.items if url and p.source_url == url
+                     and (kind is None or p.kind == kind)), None)
+
+    def import_collections(self, cols: Iterable, parent: str | None = None,
+                           folder: str | None = None, folder_url: str | None = None,
+                           folder_thumb: str | None = None, sync: str | None = None,
+                           ) -> tuple[Playlist | None, int, int]:
+        """Guarda playlists/álbumes importados (objetos `Collection`).
+
+        Si una ya estaba (mismo enlace), se actualizan sus canciones en vez de duplicarla; las
+        que ya se habían descargado siguen usando el archivo. Con `folder`, todo va dentro de
+        esa carpeta (la misma si ya se importó antes desde `folder_url`). `sync` es el modo de
+        sincronización con Spotify que se les pone (None: el que tuvieran).
+        Devuelve (carpeta o el elemento si solo hay uno, nuevas, actualizadas).
+        """
+        box = None
+        if folder:
+            box = self.by_url(folder_url, FOLDER)
+            if box is None:
+                box = self.create(folder, kind=FOLDER, parent=parent, source_url=folder_url)
+            box.thumb = folder_thumb or box.thumb
+            parent = box.id
+        created = updated = 0
+        last = None
+        for col in cols:
+            kind = ALBUM if col.kind == "album" else PLAYLIST
+            p = self.by_url(col.url, kind)
+            if p is None:
+                p = Playlist(name=self.unique_name(col.name.strip() or "Playlist", kind),
+                             tracks=[t.copy() for t in col.tracks], source_url=col.url, kind=kind,
+                             parent=parent if self.get(parent) else None,
+                             artist=col.owner, thumb=col.thumb)  # en playlists: su autor
+                self.items.append(p)
+                created += 1
+            elif p.sync:  # conserva lo que has añadido tú
+                self._apply(p, col)
+                updated += 1
+            else:
+                # `key` cambia al tener archivo: se compara por el enlace de origen.
+                def ident(t: Track) -> str:
+                    return t.spotify_uri or t.url or f"{t.artist}|{t.title}".lower()
+                old = {ident(t): t for t in p.tracks}
+                p.tracks = [t.copy() for t in col.tracks]
+                for t in p.tracks:
+                    if prev := old.get(ident(t)):
+                        t.path = t.path or prev.path
+                        t.url = t.url or prev.url
+                p.thumb = col.thumb or p.thumb
+                p.artist = col.owner or p.artist
+                updated += 1
+            if sync is not None and p.syncable:
+                p.sync = self._synced(col, sync) if sync else None
+            last = p
+        self.save()
+        return (box or last), created, updated
+
     def delete(self, pid: str) -> None:
         """Borra un elemento. Si es una carpeta, su contenido sube un nivel (no se pierde)."""
         p = self.get(pid)
@@ -375,6 +470,25 @@ class PlaylistStore:
             c.parent = p.parent
         self.items = [x for x in self.items if x.id != pid]
         self.save()
+
+    COVERS_DIR = DATA_DIR / "covers"
+
+    def set_custom_thumb(self, pid: str, path: str | None) -> None:
+        """Pone (o quita, con None) la foto propia de un elemento. La anterior se borra si era
+        una de las que guarda BeatShell en su carpeta de portadas."""
+        p = self.get(pid)
+        if p is None:
+            return
+        old = p.custom_thumb
+        p.custom_thumb = path
+        self.save()
+        if old and old != path:
+            old_path = Path(old[7:] if old.startswith("file://") else old)
+            try:
+                if old_path.parent.resolve() == self.COVERS_DIR.resolve():
+                    old_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def rename(self, pid: str, name: str) -> None:
         if (p := self.get(pid)) and name.strip():
@@ -400,7 +514,12 @@ class PlaylistStore:
         if not p:
             return 0
         new = [t.copy() for t in tracks]
-        p.tracks.extend(new)
+        if p.liked:  # sin repetidas, y la última arriba
+            have = {song_id(t) for t in p.tracks}
+            new = [t for t in {song_id(t): t for t in new}.values() if song_id(t) not in have]
+            p.tracks[:0] = new
+        else:
+            p.tracks.extend(new)
         self.save()
         return len(new)
 
@@ -411,12 +530,130 @@ class PlaylistStore:
 
     def move(self, pid: str, index: int, delta: int) -> int:
         p = self.get(pid)
-        if not p or not (0 <= index < len(p.tracks)):
+        if not p or p.liked or not (0 <= index < len(p.tracks)):  # los me gusta van por fecha
             return index
         j = max(0, min(len(p.tracks) - 1, index + delta))
         p.tracks.insert(j, p.tracks.pop(index))
         self.save()
         return j
+
+    # ------------------------------------------------------------- transiciones
+    def transition(self, a: Track | None, b: Track | None) -> Transition | None:
+        """La transición guardada entre dos canciones de la cola que vienen de la misma playlist."""
+        if a is None or b is None or not a.mix or a.mix != b.mix or not (p := self.get(a.mix)):
+            return None
+        return find(p.transitions, a, b)
+
+    def set_transitions(self, pid: str, items: Iterable[Transition]) -> None:
+        """Añade o cambia las de esos pares de canciones; las demás se quedan."""
+        if p := self.get(pid):
+            new = {(t.a, t.b): t for t in read_all([t.to_dict() for t in items])}  # ya redondeadas
+            p.transitions = [t for t in p.transitions if (t.a, t.b) not in new] + list(new.values())
+            self.save()
+
+    def clear_transitions(self, pid: str, pair: tuple[Track, Track] | None = None) -> None:
+        """Quita la de un par de canciones o, sin `pair`, todas."""
+        if p := self.get(pid):
+            key = tuple(song_id(t) for t in pair) if pair else None
+            p.transitions = [t for t in p.transitions if key and (t.a, t.b) != key]
+            self.save()
+
+    def add_shared(self, s: Shared) -> tuple[Playlist, bool]:
+        """Guarda una playlist que te han compartido. Si ya la tienes igual, devuelve esa y False."""
+        for p in self.items:
+            if (p.kind == s.kind and [song_id(t) for t in p.tracks] == [song_id(t) for t in s.tracks]
+                    and set(p.transitions) == set(s.transitions)):
+                return p, False
+        p = self.create(s.name, s.tracks, kind=s.kind, artist=s.artist, thumb=s.thumb,
+                        source_url=None if self.by_url(s.source_url) else s.source_url)
+        p.transitions = list(s.transitions)
+        self.save()
+        return p, True
+
+    # ------------------------------------------------------------- sincronizar con Spotify
+    @staticmethod
+    def _synced(col, mode: str) -> Sync:  # noqa: ANN001
+        return Sync(mode, [song_id(t) for t in col.tracks], col.name, time.time())
+
+    def set_sync(self, pid: str, mode: str) -> None:
+        """'' deja de sincronizarla. Al activarlo en una que ya tenías, se parte de lo que hay en ella."""
+        p = self.get(pid)
+        if p is None or not p.syncable:
+            return
+        if not mode:
+            p.sync = None
+        elif p.sync:
+            p.sync.mode = mode
+        else:
+            p.sync = Sync(mode, [song_id(t) for t in p.tracks if t.spotify_uri], p.name)
+        self.save()
+
+    def check_sync(self, pid: str, col) -> Change:  # noqa: ANN001
+        """Apunta lo que ha cambiado en Spotify respecto a lo que hay aquí, sin tocar la playlist."""
+        p = self.get(pid)
+        if p is None or p.sync is None:
+            return Change()
+        p.sync.pending = compare(p.sync.ids, [song_id(t) for t in col.tracks])
+        p.sync.checked, p.sync.gone = time.time(), False
+        self.save()
+        return p.sync.pending
+
+    def sync_gone(self, pid: str) -> None:
+        if (p := self.get(pid)) and p.sync:
+            p.sync.checked, p.sync.gone = time.time(), True
+            self.save()
+
+    def apply_sync(self, pid: str, col) -> Change:  # noqa: ANN001
+        """Deja la playlist como está en Spotify. Devuelve lo que ha cambiado."""
+        p = self.get(pid)
+        if p is None or p.sync is None:
+            return Change()
+        change = self._apply(p, col)
+        self.save()
+        return change
+
+    def _apply(self, p: Playlist, col) -> Change:  # noqa: ANN001
+        ids = [song_id(t) for t in col.tracks]
+        change = compare(p.sync.ids, ids)
+        p.tracks = merge(p.tracks, p.sync.ids, col.tracks)
+        if p.sync.name and p.name == p.sync.name != col.name and col.name.strip():
+            p.name = self.unique_name(col.name.strip(), p.kind)
+        p.thumb = col.thumb or p.thumb
+        p.artist = col.owner or p.artist
+        p.sync = self._synced(col, p.sync.mode)
+        return change
+
+    # ------------------------------------------------------------- me gusta
+    @staticmethod
+    def _same(t: Track) -> set[str]:
+        """Por qué se reconoce una canción: la de Spotify y su vídeo de YouTube cuentan como la misma."""
+        vid = youtube_id(t.url)
+        return {song_id(t)} | ({"y:" + vid} if vid else set())
+
+    @property
+    def likes(self) -> Playlist | None:
+        return self.by_url(LIKED_URL)
+
+    def is_liked(self, t: Track | None) -> bool:
+        p = self.likes
+        if t is None or p is None:
+            return False
+        if self._liked_keys[0] != self._version:
+            self._liked_keys = self._version, {k for x in p.tracks for k in self._same(x)}
+        return bool(self._same(t) & self._liked_keys[1])
+
+    def like(self, t: Track, on: bool | None = None) -> bool:
+        """Da o quita el me gusta (sin `on`, lo cambia). Devuelve cómo queda."""
+        p = self.likes or self.create(LIKED_NAME, source_url=LIKED_URL)
+        now = self.is_liked(t)
+        on = not now if on is None else on
+        if on and not now:
+            self.add(p.id, [t])
+        elif now and not on:
+            same = self._same(t)
+            p.tracks = [x for x in p.tracks if not self._same(x) & same]
+            self.save()
+        return on
 
     def link_local(self, key: str, path: str) -> None:
         """Tras descargar una canción, los elementos que la contienen pasan a usar el MP3."""
@@ -523,7 +760,8 @@ def import_m3u(path: str | Path) -> tuple[str, list[Track], int]:
 class MatchCache:
     """Recuerda qué vídeo de YouTube corresponde a cada canción de Spotify."""
 
-    PATH = DATA_DIR / "matches.json"
+    # v2: los de antes se eligieron con un criterio que colaba directos y otras versiones.
+    PATH = DATA_DIR / "matches-v2.json"
 
     def __init__(self) -> None:
         self._d: dict[str, dict] = read_json(self.PATH, {})

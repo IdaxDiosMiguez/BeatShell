@@ -5,7 +5,7 @@ on:
   push:
     tags: ["desktop-v*"]
   pull_request:
-    paths: ["desktop/**", "src/**", ".github/workflows/desktop.yml"]
+    paths: ["desktop/**", "src/**", "tests/**", ".github/workflows/desktop.yml"]
 
 env:
   PYTHONUTF8: "1"  # la consola de Windows (cp1252) no imprime → ✔ ✖
@@ -41,11 +41,23 @@ jobs:
           python -m pip install --upgrade pip
           pip install . "./desktop[build]"
 
+      - name: Pruebas
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_QPA_FONTDIR: ${{ runner.os == 'Windows' && 'C:\Windows\Fonts' || '' }}  # sin pantalla, Qt no las busca solo
+        run: |
+          python -m unittest discover tests
+          python -m unittest discover desktop/tests
+
       - name: Construir (con Deno dentro)
         run: python desktop/packaging/build.py --deno
 
       - name: Prueba de humo
         run: python desktop/packaging/smoke.py
+
+      - name: Playlist de Spotify de 500 canciones (visor web)
+        if: runner.os != 'Linux'
+        run: python desktop/packaging/smoke.py playlist:4d85uUJksMuAfuHYfWx75G 500
 
       - uses: actions/upload-artifact@v4
         with:

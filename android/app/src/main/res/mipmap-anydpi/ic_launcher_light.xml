@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icono para Android 7, paleta light. Generado por android/tools/make_icons.py -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <path android:fillColor="#F6F5FA" android:pathData="M22,8h56a14,14 0,0 1,14 14v56a14,14 0,0 1,-14 14h-56a14,14 0,0 1,-14 -14v-56a14,14 0,0 1,14 -14z" />
+    <path android:fillColor="#2A2440" android:pathData="M38,35L38,38L35,38L35,41L32,41L32,44L26,44L26,38L29,38L29,35L32,35L32,32L38,32L38,29L62,29L62,32L68,32L68,35L71,35L71,38L74,38L74,44L68,44L68,41L65,41L65,38L62,38L62,35z" />
+    <path android:fillColor="#0A9CC2" android:pathData="M32,71L23,71L23,68L20,68L20,47L23,47L23,44L32,44zM77,47L80,47L80,68L77,68L77,71L68,71L68,44L77,44z" />
+    <path android:fillColor="#C916A8" android:pathData="M41,65L41,68L35,68L35,62L41,62L41,59L47,59L47,56L41,56L41,53L35,53L35,47L41,47L41,50L47,50L47,53L53,53L53,62L47,62L47,65L65,65L65,71L47,71L47,65z" />
+</vector>

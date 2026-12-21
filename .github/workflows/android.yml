@@ -7,7 +7,7 @@ on:
     paths: ["android/**", "src/BeatShell/sources/**", "src/BeatShell/models.py", ".github/workflows/android.yml"]
     tags: ["android-v*"]
   pull_request:
-    paths: ["android/**", "src/**", ".github/workflows/android.yml"]
+    paths: ["android/**", "src/**", "tests/**", ".github/workflows/android.yml"]
 
 jobs:
   build:
@@ -35,10 +35,15 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Prueba del puente Python (sin red)
+      - name: Pruebas de Python (sin red)
         run: |
-          python -m pip install "yt-dlp==2026.11.23"
-          PYTHONPATH=android/app/src/main/python:src python -c "import beatshell_android as b; print(b.selftest())"
+          python -m pip install "yt-dlp==2026.11.23" platformdirs
+          PYTHONPATH=android/app/src/main/python:src python -m unittest discover android/tests
+          PYTHONPATH=src python -m unittest discover tests
+
+      - name: Pruebas de Kotlin
+        working-directory: android
+        run: ./gradlew --no-daemon testDebugUnitTest
 
       - name: Construir APK
         working-directory: android
