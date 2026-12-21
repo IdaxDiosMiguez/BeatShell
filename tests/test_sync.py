@@ -125,6 +125,7 @@ class Logic(unittest.TestCase):
         self.assertEqual((t.artist, t.album, t.duration), ("Pat Benatar", "Tropico", 221.0))
         self.assertEqual(t.spotify_uri, "spotify:track:665Jxlgi1HamPKbW1vwzx4")
         self.assertEqual(t.thumb, "https://i.scdn.co/image/ab67616d0000b273ba70")
+        self.assertEqual(list(spotify.page_rows(json.dumps(raw))), [2])  # así llega de WebView2
         self.assertEqual(spotify.page_rows("no es json"), {})
         self.assertEqual(spotify._clock("1:02:03"), 3723.0)
         self.assertIsNone(spotify._clock("hace 4 semanas"))

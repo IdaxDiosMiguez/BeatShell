@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 
 _READY = False
 _LIVE: set["_Reader"] = set()  # lecturas en marcha (si no, Python las recoge a medias)
+TRACE: dict[str, Any] = {}  # cómo fue la última lectura (para la prueba de CI y el registro)
 _SAFARI = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
            "(KHTML, like Gecko) Version/17.0 Safari/605.1.15")
 
@@ -65,6 +66,7 @@ class _Reader(QObject):
         self.still = 0
         self.rewound = False
         self.deadline = time.monotonic() + 20 + total * 0.3  # unos 30 s por cada 100, como mucho
+        TRACE.clear()
         self.view = QWebView()
         self.view.resize(1400, 2400)  # con tamaño aunque no se vea: la lista pinta lo que cabe
         if sys.platform == "darwin":
@@ -77,7 +79,11 @@ class _Reader(QObject):
 
     def _got(self, raw: Any) -> None:
         before = len(self.seen)
-        self.seen.update(page_rows(raw))
+        rows = page_rows(raw)
+        self.seen.update(rows)
+        TRACE["ticks"] = TRACE.get("ticks", 0) + 1
+        if raw and not rows:  # devuelve algo, pero no filas: se apunta qué para verlo
+            TRACE.setdefault("odd", f"{type(raw).__name__}: {str(raw)[:160]}")
         if len(self.seen) != before and self.progress:
             self.progress(len(self.seen))
         # Sin filas nuevas un buen rato: ha llegado al final (o la web no carga).
@@ -93,6 +99,8 @@ class _Reader(QObject):
 
     def _finish(self) -> None:
         tracks = [self.seen[k] for k in sorted(self.seen)]
+        TRACE.update(read=len(tracks), total=self.total)
+        log.info("Lectura web: %s", TRACE)
         self.view.close()
         self.view.deleteLater()
         _LIVE.discard(self)

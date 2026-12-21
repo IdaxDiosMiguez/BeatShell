@@ -30,18 +30,43 @@ def executable() -> Path:
     return DIST / "BeatShell" / ("BeatShell.exe" if sys.platform == "win32" else "BeatShell")
 
 
-def main() -> int:
-    exe = executable()
+def selftest(seconds: int, **extra: str) -> tuple[int, dict | None]:
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "selftest.json"
         env = dict(os.environ, BEATSHELL_HOME=str(Path(tmp) / "home"), BEATSHELL_SELFTEST=str(out),
-                   BEATSHELL_SELFTEST_SECONDS="10", QT_QPA_PLATFORM="offscreen")
-        code = subprocess.run([str(exe)], env=env, timeout=90, check=False).returncode
-        if not out.exists():
-            print("✖ la app no llegó a escribir el informe")
-            return 1
-        data = json.loads(out.read_text(encoding="utf-8"))
-    print(json.dumps(data, indent=1, ensure_ascii=False))
+                   BEATSHELL_SELFTEST_SECONDS=str(seconds), **extra)
+        code = subprocess.run([str(executable())], env=env, timeout=seconds + 80,
+                              check=False).returncode
+        data = json.loads(out.read_text(encoding="utf-8")) if out.exists() else None
+    if data is not None:
+        print(json.dumps(data, indent=1, ensure_ascii=False))
+    return code, data
+
+
+def long_playlist(ref: str, total: int) -> int:
+    """Una playlist de más de 100 canciones, leída de la web con el visor del sistema."""
+    # Con pantalla de verdad: el visor del sistema no pinta en «offscreen».
+    _code, data = selftest(90, BEATSHELL_SELFTEST_SPOTIFY=ref)
+    if data is None:
+        print("✖ la app no llegó a escribir el informe")
+        return 1
+    if not data.get("webview"):
+        print("! sin visor web en este sistema: las playlists largas se quedan en 100")
+        return 0
+    if data.get("spotify_songs") != total:
+        print(f"✖ playlist larga: {data.get('spotify_songs')} de {total} canciones")
+        return 1
+    print(f"✔ playlist larga entera ({total} canciones)")
+    return 0
+
+
+def main() -> int:
+    if len(sys.argv) == 3:
+        return long_playlist(sys.argv[1], int(sys.argv[2]))
+    code, data = selftest(10, QT_QPA_PLATFORM="offscreen")
+    if data is None:
+        print("✖ la app no llegó a escribir el informe")
+        return 1
     if not data.get("booted"):
         print("✖ no terminó de arrancar")
         return 1

@@ -55,6 +55,10 @@ jobs:
       - name: Prueba de humo
         run: python desktop/packaging/smoke.py
 
+      - name: Playlist de Spotify de 500 canciones (visor web)
+        if: runner.os != 'Linux'
+        run: python desktop/packaging/smoke.py playlist:4d85uUJksMuAfuHYfWx75G 500
+
       - uses: actions/upload-artifact@v4
         with:
           name: BeatShell-${{ matrix.os }}

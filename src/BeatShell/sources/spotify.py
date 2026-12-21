@@ -269,10 +269,15 @@ PAGE_TOP_JS = """(() => { let s = document.querySelector('[data-testid="tracklis
 
 def page_rows(raw: Any) -> dict[int, Track]:
     """Lo que devuelve `PAGE_STEP_JS` → canciones por su posición en la lista."""
-    try:
-        rows = json.loads(raw) if isinstance(raw, str) else raw
-    except ValueError:
-        return {}
+    # WebKit da la cadena tal cual; WebView2 (Windows) la devuelve codificada en JSON otra vez.
+    rows = raw
+    for _ in range(3):
+        if not isinstance(rows, str):
+            break
+        try:
+            rows = json.loads(rows)
+        except ValueError:
+            return {}
     out: dict[int, Track] = {}
     for k, r in (rows or {}).items() if isinstance(rows, dict) else ():
         if not isinstance(r, dict) or not str(k).isdigit():

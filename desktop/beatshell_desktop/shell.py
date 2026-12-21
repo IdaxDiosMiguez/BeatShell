@@ -440,6 +440,7 @@ def _selftest(shell: Shell, out: str) -> None:
             "now": pl.queue.current.title if pl.queue.current else None,
             "webview": spotify_web.available(),
             "spotify_songs": read.get("songs"),
+            "spotify_trace": dict(spotify_web.TRACE),
         }
         Path(out).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         shell.quit()
