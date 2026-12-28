@@ -20,7 +20,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from BeatShell.config import DATA_DIR
 
-from . import __version__, icons, logo, memory, style, system, workers
+from . import __version__, icons, logo, mac_icon, memory, style, system, workers
 from .glass import Effects
 from .player import Player
 from .settings import DesktopSettings
@@ -337,6 +337,7 @@ class Shell(QObject):
 
     # ------------------------------------------------------------ temas
     def set_theme(self, palette: str | None = None, mode: str | None = None) -> None:
+        new_icon = bool(palette) and palette != self.palette_key
         self.palette_key = palette or self.palette_key
         self.mode = mode or self.mode
         self.settings.palette, self.settings.mode = self.palette_key, self.mode
@@ -347,6 +348,8 @@ class Shell(QObject):
             self.win.setWindowIcon(self.icon())
         if self.tray is not None:
             self.tray.setIcon(tray_icon(self.palette_key))
+        if new_icon:
+            mac_icon.apply(self.palette_key)  # en macOS, también fuera de la app
 
     def tint(self, theme: "style.Theme | None") -> None:
         """Tiñe toda la interfaz con otro tema sin guardarlo (None: vuelve al tema elegido).
@@ -416,6 +419,7 @@ def run(argv: list[str]) -> int:
     workers.init()
     shell = Shell(app, initial)
     app.setWindowIcon(shell.icon())
+    mac_icon.apply(shell.palette_key, changed=False)  # por si el .app es nuevo (una actualización)
     shell.start(background=background)
     if os.environ.get("BEATSHELL_SELFTEST"):
         _selftest(shell, os.environ["BEATSHELL_SELFTEST"])
