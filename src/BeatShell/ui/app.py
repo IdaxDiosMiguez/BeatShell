@@ -143,7 +143,7 @@ class BeatShellApp(LibraryMixin, App):
         super().__init__()
         self._initial = initial
         self.cfg = Config.load()
-        if self.cfg.eq_preset not in eq.PRESETS:
+        if not eq.valid(self.cfg.eq_preset):
             self.cfg.eq_preset = eq.DEFAULT
         self.library = Library()
         self.playlists = PlaylistStore()
@@ -156,7 +156,7 @@ class BeatShellApp(LibraryMixin, App):
         self.engine_error: str | None = None
         try:
             self.engine = AudioEngine(volume=self.cfg.volume)
-            self.engine.set_filters(eq.filter_chain(self.cfg.eq_preset, self.cfg.dj_mode))
+            eq.apply(self.engine, self.cfg.eq_preset, self.cfg.dj_mode, self.cfg.eq_custom)
         except (AudioError, Exception) as exc:  # noqa: BLE001
             self.engine_error = str(exc)
         self.downloader = Downloader(self.cfg, self.resolver, self.library, self._from_downloader)
@@ -611,7 +611,7 @@ class BeatShellApp(LibraryMixin, App):
     # ----------------------------------------------------------- ecualizador
     def _apply_filters(self, preset: str | None = None) -> None:
         if self.engine is not None:
-            self.engine.set_filters(eq.filter_chain(preset or self.cfg.eq_preset, self.cfg.dj_mode))
+            eq.apply(self.engine, preset or self.cfg.eq_preset, self.cfg.dj_mode, self.cfg.eq_custom)
 
     def action_equalizer(self) -> None:
         previous = self.cfg.eq_preset
@@ -938,6 +938,9 @@ class BeatShellApp(LibraryMixin, App):
             self._show_loading(f"Buscando «{value}» en YouTube…")
             self._do_search(value, quick)
             return False
+        if kind == "spotify_user":  # un perfil no se reproduce: se importan sus playlists
+            self._import_spotify(text)
+            return True
         if kind == "youtube_playlist":
             self._show_loading("Leyendo la playlist de YouTube…")
             self._do_collection("youtube", value)
@@ -1027,10 +1030,8 @@ class BeatShellApp(LibraryMixin, App):
             hint = (f"Enter reproducir desde aquí · A todo a la cola · "
                     f"G guardar {'el álbum' if col.kind == 'album' else 'la playlist'} "
                     "en tu biblioteca · D descargar todo en MP3")
-            if (col.source == "spotify" and n >= spotify.EMBED_LIMIT
-                    and not self.cfg.spotify_client_id):
-                self.notify("Spotify solo muestra las primeras 100 canciones sin credenciales de API. "
-                            "Mira el README para importar playlists completas.",
+            if col.note:
+                self.notify(f"{col.note}. Mira el README para importar playlists completas.",
                             severity="warning", timeout=10)
         self.query_one("#search-header", Label).update(header)
         self.query_one("#search-hint", Label).update(hint)

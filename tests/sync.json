@@ -1,0 +1,16 @@
+[
+ {"title": "sin cambios", "base": ["A", "B", "C"], "mine": ["A", "B", "C"], "spotify": ["A", "B", "C"], "change": [0, 0, false], "text": "", "result": "ABC"},
+ {"title": "una nueva al final", "base": ["A", "B", "C"], "mine": ["A", "B", "C"], "spotify": ["A", "B", "C", "D"], "change": [1, 0, false], "text": "1 nueva", "result": "ABCD"},
+ {"title": "dos nuevas en medio", "base": ["A", "B"], "mine": ["A", "B"], "spotify": ["A", "C", "D", "B"], "change": [2, 0, false], "text": "2 nuevas", "result": "ACDB"},
+ {"title": "una menos", "base": ["A", "B", "C"], "mine": ["A", "B", "C"], "spotify": ["A", "C"], "change": [0, 1, false], "text": "1 menos", "result": "AC"},
+ {"title": "cambio de orden", "base": ["A", "B", "C"], "mine": ["A", "B", "C"], "spotify": ["C", "A", "B"], "change": [0, 0, true], "text": "otro orden", "result": "CAB"},
+ {"title": "de todo", "base": ["A", "B", "C"], "mine": ["A", "B", "C"], "spotify": ["C", "B", "D", "E"], "change": [2, 1, true], "text": "2 nuevas y 1 menos", "result": "CBDE"},
+ {"title": "las mías se quedan en su sitio", "base": ["A", "B", "C"], "mine": ["A", "X", "B", "C", "Y"], "spotify": ["A", "B", "D", "C"], "change": [1, 0, false], "text": "1 nueva", "result": "AXBDCY"},
+ {"title": "una mía al principio", "base": ["A", "B"], "mine": ["X", "A", "B"], "spotify": ["B", "A"], "change": [0, 0, true], "text": "otro orden", "result": "XBA"},
+ {"title": "la mía iba detrás de una que se va", "base": ["A", "B", "C"], "mine": ["A", "B", "X", "C"], "spotify": ["A", "C"], "change": [0, 1, false], "text": "1 menos", "result": "AXC"},
+ {"title": "la que quité vuelve", "base": ["A", "B", "C"], "mine": ["A", "C"], "spotify": ["A", "B", "C"], "change": [0, 0, false], "text": "", "result": "ABC"},
+ {"title": "mía y luego también en Spotify", "base": ["A", "B"], "mine": ["A", "B", "X"], "spotify": ["A", "X", "B"], "change": [1, 0, false], "text": "1 nueva", "result": "AXB"},
+ {"title": "repetidas", "base": ["A", "A", "B"], "mine": ["A", "A", "B"], "spotify": ["A", "B", "A"], "change": [0, 0, true], "text": "otro orden", "result": "ABA"},
+ {"title": "una repetición más", "base": ["A", "B"], "mine": ["A", "B"], "spotify": ["A", "B", "A"], "change": [1, 0, false], "text": "1 nueva", "result": "ABA"},
+ {"title": "primera vez", "base": [], "mine": [], "spotify": ["A", "B"], "change": [2, 0, false], "text": "2 nuevas", "result": "AB"}
+]
