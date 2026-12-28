@@ -29,7 +29,7 @@ from BeatShell.sync import Change, Sync  # noqa: E402
 from BeatShell.transitions import Transition, song_id  # noqa: E402
 from BeatShell.waveform import RATE, Waveform  # noqa: E402
 from beatshell_desktop import app as A  # noqa: E402
-from beatshell_desktop import glass, logo, mixes, shortcuts, style, system, workers  # noqa: E402
+from beatshell_desktop import glass, logo, mixes, shortcuts, spotify_web, style, system, workers  # noqa: E402
 from beatshell_desktop.settings import PATH, DesktopSettings  # noqa: E402
 from beatshell_desktop.shell import App, Shell, set_font  # noqa: E402
 
@@ -57,6 +57,18 @@ def luminance(c: str) -> float:
 def contrast(a: str, b: str) -> float:
     hi, lo = sorted((luminance(a), luminance(b)), reverse=True)
     return (hi + 0.05) / (lo + 0.05)
+
+
+class LongPlaylist(unittest.TestCase):
+    def test_first_gap(self):
+        """A qué altura vuelve el lector de la web a por las filas que se saltó."""
+        rows = dict.fromkeys(range(2, 502))  # 500 filas; la primera es la 2
+        self.assertIsNone(spotify_web.first_gap(rows, 500))
+        self.assertIsNone(spotify_web.first_gap({}, 500))
+        for i in (460, 461, 470):
+            del rows[i]
+        self.assertAlmostEqual(spotify_web.first_gap(rows, 500), 458 / 500)
+        self.assertAlmostEqual(spotify_web.first_gap(dict.fromkeys(range(2, 100)), 500), 98 / 500)
 
 
 class Look(unittest.TestCase):

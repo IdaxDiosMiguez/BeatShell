@@ -118,7 +118,8 @@ class Logic(unittest.TestCase):
         raw = json.dumps({
             "2": {"title": "We Belong", "id": "665Jxlgi1HamPKbW1vwzx4", "artists": ["Pat Benatar", " "],
                   "album": "Tropico", "time": "3:41", "img": "https://i.scdn.co/image/ab67616d00004851ba70"},
-            "3": {"title": "", "id": "665Jxlgi1HamPKbW1vwzx5"}, "4": {"title": "Sin id", "id": ""}, "x": {}})
+            "3": {"title": "", "id": "665Jxlgi1HamPKbW1vwzx5"}, "4": {"title": "Sin id", "id": ""}, "x": {},
+            "_scroll": "0/2400", "_loading": 0, "_end": 1})
         rows = spotify.page_rows(raw)
         self.assertEqual(list(rows), [2])
         t = rows[2]

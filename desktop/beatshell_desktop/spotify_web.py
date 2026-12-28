@@ -19,7 +19,7 @@ from typing import Any, Callable
 from PySide6.QtCore import QObject, QTimer, QUrl
 
 from BeatShell.sources import Collection
-from BeatShell.sources.spotify import PAGE_STEP_JS, PAGE_TOP_JS, page_rows
+from BeatShell.sources.spotify import PAGE_GOTO_JS, PAGE_STEP_JS, page_rows
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +63,17 @@ def is_cut(col: Collection | None) -> bool:
             and col.total > len(col.tracks) and bool(col.url))
 
 
+def first_gap(seen: dict[int, Any], total: int) -> float | None:
+    """Dónde está, de 0 a 1, la primera fila que falta; None si no falta ninguna.
+
+    Las filas van numeradas seguidas (la primera no siempre es la 1): se cuenta desde la más baja."""
+    if not seen or len(seen) >= total:
+        return None
+    base = min(seen)
+    gap = next((i for i in range(base, base + total) if i not in seen), None)
+    return None if gap is None else (gap - base) / total
+
+
 class _Reader(QObject):
     def __init__(self, url: str, total: int, done: Callable[[list], None],
                  progress: Callable[[int], None] | None) -> None:
@@ -72,7 +83,8 @@ class _Reader(QObject):
         self.done, self.progress, self.total = done, progress, total
         self.seen: dict[int, Any] = {}
         self.still = 0
-        self.rewound = False
+        self.jumps = 0  # veces que ha vuelto a por filas que se saltó
+        self.back: tuple[float, int] | None = None  # a qué hueco volvió, y con cuántas filas
         self.deadline = time.monotonic() + 20 + total * 0.3  # unos 30 s por cada 100, como mucho
         TRACE.clear()
         self.view = QWebView()
@@ -106,15 +118,23 @@ class _Reader(QObject):
         meta = re.search(r'_scroll\W+([\d/]+)\W+_loading\W+(\d+)', str(raw))
         if meta:
             TRACE["scroll"], TRACE["loading"] = meta.group(1), int(meta.group(2))
+        at_end = bool(re.search(r'_end\W+1', str(raw)))
         if len(self.seen) != before and self.progress:
             self.progress(len(self.seen))
-        # Sin filas nuevas un buen rato: ha llegado al final (o la web no carga).
+        # Sin filas nuevas un rato: ha llegado al final (o la web no carga).
         self.still = self.still + 1 if self.seen and len(self.seen) == before else 0
-        if self.still >= 20 and len(self.seen) < self.total and not self.rewound:
-            # se ha saltado alguna: otra pasada desde arriba recoge las que falten
-            self.rewound, self.still = True, 0
-            self.view.runJavaScript(PAGE_TOP_JS, lambda _r: QTimer.singleShot(500, self._tick))
-        elif len(self.seen) >= self.total or self.still >= 20 or time.monotonic() > self.deadline:
+        stuck = self.still >= 20 or (at_end and self.still >= 6)
+        gap = first_gap(self.seen, self.total) if stuck else None
+        if len(self.seen) >= self.total or time.monotonic() > self.deadline:
+            self._finish()
+        elif gap is not None and self.jumps < 8 and self.back != (gap, len(self.seen)):
+            # Se ha saltado alguna (en un equipo lento la lista baja antes de que se pinten
+            # todas): vuelve justo a la primera que falta, en vez de empezar desde arriba.
+            # Si al volver no ha salido nada nuevo, esa fila no se puede leer: no se insiste.
+            self.jumps, self.still, self.back = self.jumps + 1, 0, (gap, len(self.seen))
+            TRACE["jumps"] = self.jumps
+            self.view.runJavaScript(PAGE_GOTO_JS % gap, lambda _r: QTimer.singleShot(700, self._tick))
+        elif stuck:
             self._finish()
         else:
             QTimer.singleShot(350, self._tick)
@@ -122,6 +142,9 @@ class _Reader(QObject):
     def _finish(self) -> None:
         tracks = [self.seen[k] for k in sorted(self.seen)]
         TRACE.update(read=len(tracks), total=self.total)
+        if self.seen and len(self.seen) < self.total:
+            base = min(self.seen)
+            TRACE["missing"] = [i for i in range(base, base + self.total) if i not in self.seen][:12]
         log.info("Lectura web: %s", TRACE)
         self.view.close()
         self.view.deleteLater()

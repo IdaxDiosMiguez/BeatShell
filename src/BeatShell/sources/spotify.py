@@ -241,11 +241,15 @@ def fetch(ref: str, client_id: str = "", secret: str = "") -> Collection:
 # enseñarla y repite este script: lee las filas que hay pintadas y baja un poco más.
 PAGE_STEP_JS = """(() => {
     const rows = {};
-    let loading = 0;
-    for (const r of document.querySelectorAll('[data-testid="tracklist-row"]')) {
+    let loading = 0, top = Infinity, end = -Infinity, half = Infinity;  // lo que ocupan las filas pintadas
+    // Solo las de la playlist: debajo hay otra lista, de recomendadas, numerada también desde 1.
+    const list = document.querySelector('[data-testid="playlist-tracklist"]') || document;
+    for (const r of list.querySelectorAll('[data-testid="tracklist-row"]')) {
         const i = +(r.parentElement.getAttribute('aria-rowindex') || 0);
         const link = r.querySelector('a[href*="/track/"]');
-        if (!i || !link) { loading++; continue; }
+        const box = r.getBoundingClientRect();
+        if (!i || !link) { loading++; half = Math.min(half, box.top); continue; }
+        top = Math.min(top, box.top); end = Math.max(end, box.bottom);
         const cells = [...r.querySelectorAll('[role="gridcell"]')].map(c => c.innerText.trim());
         rows[i] = {
             title: link.innerText.trim(),
@@ -256,20 +260,28 @@ PAGE_STEP_JS = """(() => {
             img: (r.querySelector('img') || {}).src || '',
         };
     }
-    let s = document.querySelector('[data-testid="tracklist-row"]');
+    let s = list.querySelector('[data-testid="tracklist-row"]');
     while (s && !(s.scrollHeight > s.clientHeight + 10 && /auto|scroll/.test(getComputedStyle(s).overflowY))) s = s.parentElement;
-    // Con filas aún a medio cargar no se baja: se las saltaría.
-    // Si llevan rato a medio cargar (pasa con una página que no se ve) se baja igual.
-    window.__bsWait = loading ? (window.__bsWait || 0) + 1 : 0;
     const el = s || document.scrollingElement;
-    if (!loading || window.__bsWait > 6) el.scrollTop += (s || document.documentElement).clientHeight * 0.6;
+    const from = s ? s.getBoundingClientRect().top : 0, page = (s || document.documentElement).clientHeight;
+    // Se baja solo hasta la última fila leída. La web pinta tarde las que tocan: bajar una página
+    // sin mirar se salta las que aún no han salido. Con filas a medio cargar, hasta la primera.
+    // Si lleva rato sin pintar nada (pasa con una página que no se ve) se baja igual.
+    const stop = window.__bsWait > 6 ? end : Math.min(end, half);
+    const seen = end > from && top < from + page, by = stop - from - 70;
+    window.__bsWait = !seen || (loading && by < 1) ? (window.__bsWait || 0) + 1 : 0;
+    if (seen && by >= 1) el.scrollTop += by;
+    else if (window.__bsWait > 7) { el.scrollTop += page * 0.6; window.__bsWait = 0; }
     rows._scroll = Math.round(el.scrollTop) + '/' + Math.round(el.scrollHeight);
     rows._loading = loading;
+    rows._end = el.scrollTop + el.clientHeight >= el.scrollHeight - 4 ? 1 : 0;
     return JSON.stringify(rows);
 })()"""
-PAGE_TOP_JS = """(() => { let s = document.querySelector('[data-testid="tracklist-row"]');
-    while (s && !(s.scrollHeight > s.clientHeight + 10)) s = s.parentElement;
-    (s || document.scrollingElement).scrollTop = 0; return ''; })()"""  # para una segunda pasada
+# Lleva la lista a una fracción de su altura (un poco por encima): para volver a un hueco.
+PAGE_GOTO_JS = """(() => { let s = document.querySelector('[data-testid="tracklist-row"]');
+    while (s && !(s.scrollHeight > s.clientHeight + 10 && /auto|scroll/.test(getComputedStyle(s).overflowY))) s = s.parentElement;
+    const el = s || document.scrollingElement;
+    el.scrollTop = Math.max(0, el.scrollHeight * %f - el.clientHeight * 0.4); return ''; })()"""
 
 
 def page_rows(raw: Any) -> dict[int, Track]:
