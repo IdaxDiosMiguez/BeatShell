@@ -1,6 +1,7 @@
 """Playlists sincronizadas con Spotify. Los casos de `sync.json` los pasa también la versión de Kotlin."""
 
 import base64
+import http.client
 import json
 import os
 import tempfile
@@ -113,6 +114,16 @@ class Logic(unittest.TestCase):
             self.assertEqual(spotify.playlist_total("a"), 150)
         with mock.patch.object(spotify, "_get", return_value=b"<html></html>"):
             self.assertIsNone(spotify.playlist_total("a"))
+
+    def test_retries_when_the_download_is_cut(self):
+        cut, ok = mock.MagicMock(), mock.MagicMock()
+        cut.__enter__.return_value.read.side_effect = http.client.IncompleteRead(b"a", 5)
+        ok.__enter__.return_value.read.return_value = b"entero"
+        with mock.patch.object(spotify.time, "sleep"):
+            with mock.patch.object(spotify.urllib.request, "urlopen", side_effect=[cut, ok]):
+                self.assertEqual(spotify._get("https://open.spotify.com/x"), b"entero")
+            with mock.patch.object(spotify.urllib.request, "urlopen", return_value=cut):
+                self.assertRaises(spotify.SpotifyError, spotify._get, "https://open.spotify.com/x")
 
     def test_reads_the_rows_of_the_web_page(self):
         raw = json.dumps({

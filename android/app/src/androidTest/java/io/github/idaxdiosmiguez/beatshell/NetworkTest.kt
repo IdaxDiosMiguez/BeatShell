@@ -65,6 +65,13 @@ class NetworkTest : AppOnScreen() {
         assertTrue(col.tracks.all { it.artist.isNotBlank() && it.duration != null })
     }
 
+    @Test fun playlist_de_spotify_de_500_canciones_sin_huecos() = runBlocking {
+        val cut = Py.resolve("https://open.spotify.com/playlist/4d85uUJksMuAfuHYfWx75G")
+        assertTrue(cut.total > 400)
+        // Varias veces: saltarse alguna solo pasa a ratos.
+        repeat(3) { assertEquals(cut.total, SpotifyPage.complete(appContext, cut).tracks.size) }
+    }
+
     @Test fun importar_playlist_de_spotify_dos_veces_no_la_duplica() = runBlocking {
         val lib = Library.get(appContext)
         val link = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"

@@ -10,6 +10,7 @@ se usará la Web API oficial con paginación. Si la API falla se vuelve al embed
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import re
 import threading
@@ -61,6 +62,11 @@ def _get(url: str, headers: dict[str, str] | None = None, data: bytes | None = N
             raise SpotifyError(f"Spotify respondió con error {exc.code}") from None
         except urllib.error.URLError as exc:
             raise SpotifyError(f"No se pudo conectar con Spotify: {exc.reason}") from None
+        except (http.client.HTTPException, ConnectionError, TimeoutError):  # se cortó a medias
+            if attempt < retries:
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            raise SpotifyError("La conexión con Spotify se cortó a medias: vuelve a intentarlo") from None
     raise SpotifyError("Spotify no respondió")
 
 

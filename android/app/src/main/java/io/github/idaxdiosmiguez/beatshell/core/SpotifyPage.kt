@@ -37,14 +37,19 @@ object SpotifyPage {
         return col.copy(tracks = all, total = if (all.size >= col.total) 0 else col.total)
     }
 
-    // Lee las filas que hay pintadas (la lista solo pinta las que caben) y baja un poco más.
+    // El mismo script que `PAGE_STEP_JS` en el núcleo de Python: lee las filas que hay pintadas
+    // (la lista solo pinta las que caben) y baja hasta la última leída.
     private const val STEP = """(() => {
         const rows = {};
-        let loading = 0;
-        for (const r of document.querySelectorAll('[data-testid="tracklist-row"]')) {
+        let loading = 0, top = Infinity, end = -Infinity, half = Infinity;  // lo que ocupan las filas pintadas
+        // Solo las de la playlist: debajo hay otra lista, de recomendadas, numerada también desde 1.
+        const list = document.querySelector('[data-testid="playlist-tracklist"]') || document;
+        for (const r of list.querySelectorAll('[data-testid="tracklist-row"]')) {
             const i = +(r.parentElement.getAttribute('aria-rowindex') || 0);
             const link = r.querySelector('a[href*="/track/"]');
-            if (!i || !link) { loading++; continue; }
+            const box = r.getBoundingClientRect();
+            if (!i || !link) { loading++; half = Math.min(half, box.top); continue; }
+            top = Math.min(top, box.top); end = Math.max(end, box.bottom);
             const cells = [...r.querySelectorAll('[role="gridcell"]')].map(c => c.innerText.trim());
             rows[i] = {
                 title: link.innerText.trim(),
@@ -55,17 +60,39 @@ object SpotifyPage {
                 img: (r.querySelector('img') || {}).src || '',
             };
         }
-        let s = document.querySelector('[data-testid="tracklist-row"]');
+        let s = list.querySelector('[data-testid="tracklist-row"]');
         while (s && !(s.scrollHeight > s.clientHeight + 10 && /auto|scroll/.test(getComputedStyle(s).overflowY))) s = s.parentElement;
-        // Con filas aún a medio cargar no se baja: se las saltaría.
-        if (!loading) (s || document.scrollingElement).scrollTop += (s || document.documentElement).clientHeight * 0.6;
+        const el = s || document.scrollingElement;
+        const from = s ? s.getBoundingClientRect().top : 0, page = (s || document.documentElement).clientHeight;
+        // Se baja solo hasta la última fila leída. La web pinta tarde las que tocan: bajar una página
+        // sin mirar se salta las que aún no han salido. Con filas a medio cargar, hasta la primera.
+        // Si lleva rato sin pintar nada (pasa con una página que no se ve) se baja igual.
+        const stop = window.__bsWait > 6 ? end : Math.min(end, half);
+        const seen = end > from && top < from + page, by = stop - from - 70;
+        window.__bsWait = !seen || (loading && by < 1) ? (window.__bsWait || 0) + 1 : 0;
+        if (seen && by >= 1) el.scrollTop += by;
+        else if (window.__bsWait > 7) { el.scrollTop += page * 0.6; window.__bsWait = 0; }
+        rows._scroll = Math.round(el.scrollTop) + '/' + Math.round(el.scrollHeight);
+        rows._loading = loading;
+        rows._end = el.scrollTop + el.clientHeight >= el.scrollHeight - 4 ? 1 : 0;
         return JSON.stringify(rows);
     })()"""
 
-    // Para una segunda pasada desde arriba, si se ha saltado alguna.
-    private const val TOP = """(() => { let s = document.querySelector('[data-testid="tracklist-row"]');
-        while (s && !(s.scrollHeight > s.clientHeight + 10)) s = s.parentElement;
-        (s || document.scrollingElement).scrollTop = 0; return ''; })()"""
+    // Lleva la lista a una fracción de su altura (un poco por encima): para volver a un hueco.
+    private const val GOTO = """(() => { let s = document.querySelector('[data-testid="tracklist-row"]');
+        while (s && !(s.scrollHeight > s.clientHeight + 10 && /auto|scroll/.test(getComputedStyle(s).overflowY))) s = s.parentElement;
+        const el = s || document.scrollingElement;
+        el.scrollTop = Math.max(0, el.scrollHeight * GAP - el.clientHeight * 0.4); return ''; })()"""
+
+    /**
+     * Dónde está, de 0 a 1, la primera fila que falta; null si no falta ninguna. Las filas van numeradas
+     * seguidas (la primera no siempre es la 1): se cuenta desde la más baja.
+     */
+    internal fun firstGap(seen: Set<Int>, total: Int): Double? {
+        if (seen.isEmpty() || seen.size >= total) return null
+        val base = seen.min()
+        return (base until base + total).firstOrNull { it !in seen }?.let { (it - base).toDouble() / total }
+    }
 
     /** Todas las canciones de la página de una playlist, en su orden. Null si no se ha podido leer. */
     @SuppressLint("SetJavaScriptEnabled")
@@ -85,24 +112,32 @@ object SpotifyPage {
             web.loadUrl(url)
             val seen = sortedMapOf<Int, Track>()
             var still = 0
-            var rewound = false
+            var jumps = 0 // veces que ha vuelto a por filas que se saltó
+            var back: Pair<Double, Int>? = null // a qué hueco volvió, y con cuántas filas
             // Unos 30 s por cada 100 canciones, como mucho.
             withTimeoutOrNull(20_000L + total * 300L) {
-                while (seen.size < total && still < 20) {
+                while (seen.size < total) {
                     delay(350)
                     val before = seen.size
-                    seen.putAll(rows(web.eval(STEP)))
-                    // Sin filas nuevas un buen rato: ha llegado al final (o la web no carga).
-                    still = if (seen.size == before && seen.isNotEmpty()) still + 1 else 0
+                    val raw = web.eval(STEP)
+                    seen.putAll(rows(raw))
                     if (seen.size != before) onProgress(seen.size)
-                    if (still >= 20 && seen.size < total && !rewound) {
-                        rewound = true
-                        still = 0
-                        web.eval(TOP)
-                        delay(500)
-                    }
+                    // Sin filas nuevas un rato: ha llegado al final (o la web no carga).
+                    still = if (seen.size == before && seen.isNotEmpty()) still + 1 else 0
+                    val atEnd = raw?.contains("\"_end\":1") == true
+                    if (still < 20 && !(atEnd && still >= 6)) continue
+                    // Se ha saltado alguna: vuelve justo a la primera que falta. Si al volver no ha
+                    // salido nada nuevo, esa fila no se puede leer: no se insiste.
+                    val gap = firstGap(seen.keys, total) ?: break
+                    if (jumps >= 8 || back == gap to seen.size) break
+                    jumps++
+                    still = 0
+                    back = gap to seen.size
+                    web.eval(GOTO.replace("GAP", gap.toString()))
+                    delay(700)
                 }
             }
+            if (seen.size < total) Log.i(TAG, "Faltan ${total - seen.size} de $total tras volver $jumps veces")
             seen.values.toList().takeIf { it.isNotEmpty() }
         } catch (e: CancellationException) {
             throw e

@@ -44,4 +44,12 @@ class SpotifyPageTest {
         assertFalse(SpotifyPage.isCut(cut.copy(kind = "album")))
         assertFalse(SpotifyPage.isCut(cut.copy(url = null)))
     }
+
+    @Test fun vuelve_a_la_primera_fila_que_falta() {
+        val filas = (2..501).toSet()  // 500 filas; la primera es la 2
+        assertEquals(null, SpotifyPage.firstGap(filas, 500))
+        assertEquals(null, SpotifyPage.firstGap(emptySet(), 500))
+        assertEquals(458.0 / 500, SpotifyPage.firstGap(filas - setOf(460, 461, 470), 500)!!, 1e-9)
+        assertEquals(98.0 / 500, SpotifyPage.firstGap((2..99).toSet(), 500)!!, 1e-9)
+    }
 }
